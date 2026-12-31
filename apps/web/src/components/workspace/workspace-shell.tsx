@@ -16,6 +16,7 @@ import {
   type MobileBottomTabLinkProps,
   NavRail,
   Sheet,
+  SheetClose,
   SheetContent,
   SheetFooter,
   SheetHeader,
@@ -34,6 +35,7 @@ import {
   LockIcon,
   PlusIcon,
   RectangleStackIcon,
+  XMarkIcon,
 } from "@manovaspace/ui/icons";
 import { useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
@@ -527,10 +529,12 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               {pageHeaderTitle}
             </h1>
 
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
+              className="shrink-0"
               onClick={() => setInspectorOpen(true)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-card px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
               aria-label={`${shortSourceName} · ${statusTone.label}`}
             >
               <span
@@ -538,7 +542,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                 className={`size-1.5 shrink-0 rounded-full ${statusTone.dotClass}`}
               />
               <span>{shortSourceName}</span>
-            </button>
+            </Button>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
@@ -643,24 +647,39 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       <Sheet open={inspectorOpen} onOpenChange={setInspectorOpen}>
         <SheetContent
           side="end"
+          showCloseButton={false}
           closeLabel={tCommon("close")}
           className="flex w-full max-w-lg flex-col gap-0 overflow-y-auto p-0"
         >
-          <SheetHeader className="flex flex-row items-center justify-between gap-2 border-b border-border/60 pe-12">
-            <SheetTitle>{tSources("title")}</SheetTitle>
-            <Button
-              asChild
-              variant="ghost"
-              size="sm"
-              onClick={() => setInspectorOpen(false)}
-            >
-              <Link
-                href={`/workspace/sources/${sourceId}?tab=${activeSourceTab}`}
+          <SheetHeader className="flex flex-row items-center justify-between gap-2 border-b border-border/60">
+            <SheetTitle className="min-w-0 truncate">
+              {tSources("title")}
+            </SheetTitle>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                asChild
+                variant="ghost"
+                size="sm"
+                onClick={() => setInspectorOpen(false)}
               >
-                <ExternalLinkIcon className="size-3.5" aria-hidden />
-                <span>{tSources("openFullPage")}</span>
-              </Link>
-            </Button>
+                <Link
+                  href={`/workspace/sources/${sourceId}?tab=${activeSourceTab}`}
+                >
+                  <ExternalLinkIcon className="size-3.5" aria-hidden />
+                  <span>{tSources("openFullPage")}</span>
+                </Link>
+              </Button>
+              <SheetClose asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={tCommon("close")}
+                >
+                  <XMarkIcon className="size-4" aria-hidden />
+                </Button>
+              </SheetClose>
+            </div>
           </SheetHeader>
           <div className="p-4 pb-6">
             <SourceInspectorView sourceId={sourceId} />

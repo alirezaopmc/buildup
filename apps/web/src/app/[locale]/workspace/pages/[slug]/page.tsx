@@ -24,6 +24,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { use, useState } from "react";
 
 import { WidgetGrid, WidgetRenderer } from "@/components/widgets";
+import { SourceStatusBanner } from "@/components/workspace/source-status-banner";
 import { useWorkspace } from "@/components/workspace/workspace-context";
 import { Link, useRouter } from "@/i18n/navigation";
 
@@ -180,6 +181,8 @@ export default function CustomWorkspacePage({
           ) : null}
         </div>
       </div>
+
+      <SourceStatusBanner />
 
       {page.widgets.length === 0 ? (
         <div className="flex flex-col items-center gap-4 rounded-2xl border border-dashed border-border px-4 py-10">

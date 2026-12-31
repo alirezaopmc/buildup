@@ -219,7 +219,16 @@
     "healthTitle": "Source service health",
     "allowedMethods": "Allowed methods",
     "readOnlyNote": "All requests to this source run in read-only mode.",
-    "openFullPage": "Full page"
+    "openFullPage": "Full page",
+    "banner": {
+      "snapshotTitle": "Showing snapshot data",
+      "snapshotDescription": "Live connection to {source} is unavailable; metrics reflect the cached snapshot from {date}.",
+      "snapshotDescriptionNoDate": "Live connection to {source} is unavailable; metrics reflect the cached snapshot.",
+      "degradedTitle": "Source connection is degraded",
+      "degradedDescription": "Unable to fetch live updates from {source}. Last successful check: {date}.",
+      "degradedDescriptionNoDate": "Unable to fetch live updates from {source}.",
+      "detailsAction": "Details"
+    }
   },
   "widgets": {
     "sampleBadge": "Sample",
