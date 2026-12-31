@@ -148,6 +148,7 @@ beforeAll(async () => {
   process.env.LLM_MODE = "openai";
   process.env.SECRETS_ENCRYPTION_KEY = encryptionKey;
   process.env.ALLOW_PRIVATE_LLM_ENDPOINTS = "true";
+  process.env.OUTBOX_DISABLED = "false";
   process.env.OUTBOX_POLL_INTERVAL_MS = "100";
   resetEnvCache();
 

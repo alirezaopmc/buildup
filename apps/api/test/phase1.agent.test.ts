@@ -98,6 +98,7 @@ async function apiJson<T>(
 
 beforeAll(async () => {
   process.env.LLM_MODE = "mock";
+  process.env.OUTBOX_DISABLED = "false";
   process.env.OUTBOX_POLL_INTERVAL_MS = "100";
   resetEnvCache();
   const cfg = loadEnv();
