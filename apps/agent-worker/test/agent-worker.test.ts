@@ -27,6 +27,7 @@ import {
   generateConversationTitle,
   sanitizeConversationTitle,
 } from "../src/llm/model-provider.js";
+import { createLiveWorkerTools } from "../src/tools/live-tools.js";
 import { WorkerToolRegistry } from "../src/tools/registry.js";
 import { AgentWorkerService } from "../src/worker/agent-worker.service.js";
 
@@ -915,6 +916,233 @@ describe("Phase 1 agent-worker primitives", () => {
       await expiredFixture.cleanup();
       await cancelledFixture.cleanup();
       await resumeFixture.cleanup();
+    }
+  });
+
+  it("hashes long toolCallIds so tool_executions.idempotency_key stays within varchar(255)", async () => {
+    const fixture = await createTestUserAndRun();
+    try {
+      const registry = new WorkerToolRegistry(repo);
+      const longToolCallId = `call_12492566990181884170__thought__${"A".repeat(420)}`;
+      let step = 0;
+
+      const model: AgentChatModel = {
+        name: "test-long-tool-call-id",
+        async invoke() {
+          step += 1;
+          if (step === 1) {
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: longToolCallId,
+                  name: "workspace.get_current_time",
+                  args: {},
+                },
+              ],
+            });
+          }
+          return new AIMessage({ content: "Done." });
+        },
+      };
+
+      const graph = buildAgentGraph({
+        repository: repo,
+        toolRegistry: registry,
+        model,
+        checkpointer: new MemorySaver() as unknown as PostgresSaver,
+        maxToolIterations: 5,
+        getSignal: () => new AbortController().signal,
+      });
+
+      const result = await graph.invoke(
+        {
+          conversationId: fixture.conversationId,
+          runId: fixture.runId,
+          userId: fixture.userId,
+          messages: [new HumanMessage("Check time")],
+          iteration: 0,
+          status: "running",
+        },
+        { configurable: { thread_id: `test-long-id-${randomUUID()}` } },
+      );
+
+      expect(result.status).toBe("completed");
+      const rows = await pool.query<{
+        idempotency_key: string;
+        status: string;
+      }>(
+        "SELECT idempotency_key, status FROM tool_executions WHERE run_id = $1",
+        [fixture.runId],
+      );
+      expect(rows.rows.length).toBe(1);
+      expect(rows.rows[0]?.status).toBe("completed");
+      expect((rows.rows[0]?.idempotency_key ?? "").length).toBeLessThanOrEqual(
+        255,
+      );
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("clears activeBrowserSessionId when a browser tool fails on an errored session", async () => {
+    const fixture = await createTestUserAndRun();
+    try {
+      const staleSessionId = randomUUID();
+      const registry = new WorkerToolRegistry(repo).cloneWithExtraTools([
+        {
+          id: "browser.extract_table",
+          name: "browser.extract_table",
+          description: "Stub extract_table that simulates HTTP 409 error",
+          source: "browser",
+          tier: "read",
+          timeoutMs: 5_000,
+          inputSchema: z.object({}),
+          execute: async () => {
+            throw new Error(
+              'Browser command extract_table failed: HTTP 409 {"message":"Browser session is not accepting commands in status \\"error\\"","error":"Conflict","statusCode":409}',
+            );
+          },
+        },
+      ]);
+
+      let step = 0;
+      const model: AgentChatModel = {
+        name: "test-stale-browser-session",
+        async invoke(messages) {
+          step += 1;
+          if (step === 1) {
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_extract_stale",
+                  name: "browser.extract_table",
+                  args: {},
+                },
+              ],
+            });
+          }
+          const last = messages[messages.length - 1];
+          expect(String(last?.content)).toContain('"sessionUnavailable":true');
+          return new AIMessage({ content: "Need to reopen browser." });
+        },
+      };
+
+      const graph = buildAgentGraph({
+        repository: repo,
+        toolRegistry: registry,
+        model,
+        checkpointer: new MemorySaver() as unknown as PostgresSaver,
+        maxToolIterations: 5,
+        getSignal: () => new AbortController().signal,
+      });
+
+      const result = await graph.invoke(
+        {
+          conversationId: fixture.conversationId,
+          runId: fixture.runId,
+          userId: fixture.userId,
+          activeBrowserSessionId: staleSessionId,
+          messages: [new HumanMessage("Extract table")],
+          iteration: 0,
+          status: "running",
+        },
+        { configurable: { thread_id: `test-stale-sess-${randomUUID()}` } },
+      );
+
+      expect(result.status).toBe("completed");
+      expect(result.activeBrowserSessionId).toBeNull();
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("workspace.get_source_map fetches the saved source manifest via internal API", async () => {
+    const sourceId = randomUUID();
+    const userId = randomUUID();
+    const originalFetch = globalThis.fetch;
+    let requestedUrl = "";
+    let requestedSecret = "";
+
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      requestedUrl = String(input);
+      requestedSecret = new Headers(init?.headers).get("x-worker-secret") ?? "";
+      return new Response(
+        JSON.stringify({
+          sourceId,
+          packId: "web-dynamic",
+          version: "1.0.1",
+          name: { fa: "فرایتو", en: "Fryto" },
+          baseUrl: "https://example.test",
+          timezone: "Asia/Tehran",
+          defaultCurrency: "TOMAN",
+          authType: "user_pass",
+          readOnly: true,
+          routes: [
+            {
+              routeId: "transactions",
+              pathPattern: "/finance/transactions",
+              label: { fa: "تراکنش‌ها", en: "Transactions" },
+              queryParams: ["status"],
+              requiresAuth: true,
+              backingEndpoints: ["/api/v1/entries"],
+            },
+          ],
+          capabilities: [
+            {
+              capabilityId: "list_entries",
+              title: { fa: "ورودی‌ها", en: "Entries" },
+              description: "List entries",
+              mutating: false,
+              httpMethod: "GET",
+              endpointPath: "/api/v1/entries",
+              itemsPath: "items",
+              parameters: [],
+              unit: "TOMAN",
+              cacheTtlSeconds: 300,
+              recommendedWidgets: ["data_table"],
+            },
+          ],
+          docs: [],
+          examplePrompts: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const tools = createLiveWorkerTools(
+        "http://127.0.0.1:10076/api",
+        "secret-123",
+      );
+      const getSourceMapTool = tools.find(
+        (tool) => tool.id === "workspace.get_source_map",
+      );
+      expect(getSourceMapTool).toBeDefined();
+
+      const output = await getSourceMapTool?.execute(
+        { sourceId },
+        {
+          runId: randomUUID(),
+          userId,
+          signal: new AbortController().signal,
+        },
+      );
+
+      expect(requestedUrl).toBe(
+        `http://127.0.0.1:10076/api/internal/sources/${sourceId}/manifest?userId=${userId}`,
+      );
+      expect(requestedSecret).toBe("secret-123");
+      expect(output?.sourceId).toBe(sourceId);
+      expect(output?.version).toBe("1.0.1");
+      expect((output?.routes as unknown[])?.length).toBe(1);
+      expect((output?.capabilities as unknown[])?.length).toBe(1);
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 });

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   InterruptFieldSchema,
   type InterruptInputSchemaSpec,
@@ -133,6 +133,33 @@ export interface AgentGraphDeps {
   }) => Promise<void>;
 }
 
+function buildIdempotencyKey(parts: string[], suffix?: string): string {
+  const joined = parts.join(":");
+  const maxBaseLength = 255 - (suffix ? suffix.length + 1 : 0);
+  if (joined.length <= maxBaseLength) {
+    return suffix ? `${joined}:${suffix}` : joined;
+  }
+  const digest = createHash("sha256").update(joined).digest("hex").slice(0, 32);
+  const prefix = parts
+    .slice(0, 2)
+    .join(":")
+    .slice(0, Math.max(0, maxBaseLength - digest.length - 1));
+  const base = prefix ? `${prefix}:${digest}` : digest;
+  return suffix ? `${base}:${suffix}` : base;
+}
+
+function isUnavailableBrowserSessionError(message: string): boolean {
+  return (
+    /not accepting commands in status/i.test(message) ||
+    /session not found/i.test(message) ||
+    /cannot accept secret fill/i.test(message) ||
+    /no assigned worker/i.test(message) ||
+    /no active browser session/i.test(message) ||
+    /\bHTTP (404|409|410|503)\b/i.test(message) ||
+    /econnrefused|fetch failed/i.test(message)
+  );
+}
+
 function isUnavailableSessionDeliveryError(result: {
   error?: string;
   statusCode?: number;
@@ -145,13 +172,7 @@ function isUnavailableSessionDeliveryError(result: {
   ) {
     return true;
   }
-  const msg = result.error ?? "";
-  return (
-    /session not found/i.test(msg) ||
-    /cannot accept secret fill/i.test(msg) ||
-    /no assigned worker/i.test(msg) ||
-    /econnrefused|fetch failed/i.test(msg)
-  );
+  return isUnavailableBrowserSessionError(result.error ?? "");
 }
 
 function messageText(msg: BaseMessage | undefined): string {
@@ -459,7 +480,12 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
         continue;
       }
       const toolCallId = call.id ?? `call_${randomUUID().slice(0, 8)}`;
-      const idempotencyKey = `${state.runId}:${state.iteration}:${toolCallId}:${call.name}`;
+      const idempotencyKey = buildIdempotencyKey([
+        state.runId,
+        String(state.iteration),
+        toolCallId,
+        call.name,
+      ]);
 
       await deps.repository.appendEvent(
         state.conversationId,
@@ -568,6 +594,13 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           throw new RunCancelledError();
         }
         const errMessage = err instanceof Error ? err.message : String(err);
+        const clearStaleSession =
+          call.name.startsWith("browser.") &&
+          call.name !== "browser.open" &&
+          isUnavailableBrowserSessionError(errMessage);
+        if (clearStaleSession) {
+          nextBrowserSessionId = null;
+        }
         await deps.repository.appendEvent(
           state.conversationId,
           state.runId,
@@ -582,7 +615,15 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           new ToolMessage({
             tool_call_id: toolCallId,
             name: call.name,
-            content: JSON.stringify({ error: errMessage }),
+            content: JSON.stringify(
+              clearStaleSession
+                ? {
+                    error: errMessage,
+                    sessionUnavailable: true,
+                    hint: "The active browser session is no longer usable. Call browser.open to start a fresh session.",
+                  }
+                : { error: errMessage },
+            ),
           }),
         );
       }
@@ -614,7 +655,15 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
     }
 
     const toolCallId = call.id ?? `call_interrupt_${state.iteration}`;
-    const idempotencyKey = `${state.runId}:${state.iteration}:${toolCallId}`;
+    const idempotencyKey = buildIdempotencyKey([
+      state.runId,
+      String(state.iteration),
+      toolCallId,
+    ]);
+    const autoLoginIdempotencyKey = buildIdempotencyKey(
+      [state.runId, String(state.iteration), toolCallId],
+      "auto_login",
+    );
     const mapped = mapInterruptToolCall(
       call.name,
       call.args,
@@ -665,7 +714,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
         {
           toolCallId,
           toolName: "source.auto_login",
-          idempotencyKey: `${idempotencyKey}:auto_login`,
+          idempotencyKey: autoLoginIdempotencyKey,
         },
       );
       const delivery = await deps.deliverSavedSourceCredentials({

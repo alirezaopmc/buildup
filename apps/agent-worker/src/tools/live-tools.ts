@@ -691,6 +691,46 @@ export function createLiveWorkerTools(
       },
     }),
     defineTool({
+      id: "workspace.get_source_map",
+      name: "workspace.get_source_map",
+      description:
+        "Read the saved feature map (routes, query filters, backing JSON API endpoints, capabilities with itemsPath, and docs) for a registered data source. Call this after workspace.list_sources when source details are not already in the system prompt, before opening a browser.",
+      source: "internal",
+      tier: "read",
+      timeoutMs: 10_000,
+      inputSchema: z.object({
+        sourceId: z.string().min(1).max(64).optional(),
+      }),
+      execute: async (input, ctx) => {
+        const sourceId = input.sourceId ?? ctx.sourceId;
+        if (!sourceId) {
+          throw new Error("sourceId is required for workspace.get_source_map");
+        }
+        const res = await fetch(
+          `${apiInternalUrl}/internal/sources/${encodeURIComponent(sourceId)}/manifest?userId=${encodeURIComponent(ctx.userId)}`,
+          {
+            method: "GET",
+            headers: headers(false),
+            signal: ctx.signal,
+          },
+        );
+        if (!res.ok) {
+          throw new Error(
+            `Failed to load source map: HTTP ${res.status} ${await readErrorText(res)}`,
+          );
+        }
+        const manifest = (await res.json()) as SourceManifest;
+        return {
+          sourceId: manifest.sourceId,
+          version: manifest.version,
+          baseUrl: manifest.baseUrl,
+          routes: manifest.routes,
+          capabilities: manifest.capabilities,
+          docs: manifest.docs,
+        };
+      },
+    }),
+    defineTool({
       id: "workspace.list_pages",
       name: "workspace.list_pages",
       description: "List all dashboard output pages owned by the current user.",
