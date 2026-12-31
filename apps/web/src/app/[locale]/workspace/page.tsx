@@ -6,6 +6,7 @@ import {
   AlertDescription,
   AlertTitle,
   Button,
+  ConfirmDialog,
   EmptyState,
   Skeleton,
 } from "@manovaspace/ui";
@@ -25,6 +26,7 @@ import { useWorkspace } from "@/components/workspace/workspace-context";
 export default function WorkspaceOverviewPage() {
   const locale = useLocale() as Locale;
   const t = useTranslations("workspace");
+  const tPages = useTranslations("pages");
   const tCommon = useTranslations("common");
 
   const {
@@ -37,6 +39,10 @@ export default function WorkspaceOverviewPage() {
   } = useWorkspace();
 
   const [editMode, setEditMode] = useState(false);
+  const [pendingRemoveWidget, setPendingRemoveWidget] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
 
   const overviewPage = pages.find((page) => page.isDefault) ?? pages[0] ?? null;
 
@@ -138,7 +144,10 @@ export default function WorkspaceOverviewPage() {
                 onRemove={
                   editMode
                     ? () => {
-                        void removeWidgetFromPage(overviewPage.id, widget.id);
+                        setPendingRemoveWidget({
+                          id: widget.id,
+                          title: widget.spec.title,
+                        });
                       }
                     : undefined
                 }
@@ -147,6 +156,25 @@ export default function WorkspaceOverviewPage() {
           })()}
         </WidgetGrid>
       )}
+
+      <ConfirmDialog
+        open={pendingRemoveWidget !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingRemoveWidget(null);
+        }}
+        title={tPages("removeWidgetConfirmTitle")}
+        description={tPages("removeWidgetConfirmDescription", {
+          title: pendingRemoveWidget?.title ?? "",
+        })}
+        confirmLabel={tPages("confirmDelete")}
+        cancelLabel={tPages("cancel")}
+        variant="destructive"
+        onConfirm={() => {
+          if (!overviewPage || !pendingRemoveWidget) return;
+          void removeWidgetFromPage(overviewPage.id, pendingRemoveWidget.id);
+          setPendingRemoveWidget(null);
+        }}
+      />
     </div>
   );
 }

@@ -135,7 +135,9 @@
     "allPages": "All pages",
     "openPage": "Open page",
     "backToPages": "Back to pages",
-    "removeWidget": "Remove from page"
+    "removeWidget": "Remove from page",
+    "removeWidgetConfirmTitle": "Remove widget from page?",
+    "removeWidgetConfirmDescription": "\"{title}\" will be removed from this page."
   },
   "copilot": {
     "title": "Analytics Assistant",

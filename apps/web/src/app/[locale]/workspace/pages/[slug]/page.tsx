@@ -55,6 +55,10 @@ export default function CustomWorkspacePage({
 
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [editMode, setEditMode] = useState(false);
+  const [pendingRemoveWidget, setPendingRemoveWidget] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
 
   const page = pages.find((item) => item.slug === decodedSlug) ?? null;
   const BackChevron = locale === "fa" ? ChevronRightIcon : ChevronLeftIcon;
@@ -216,7 +220,10 @@ export default function CustomWorkspacePage({
               onRemove={
                 editMode
                   ? () => {
-                      void removeWidgetFromPage(page.id, widget.id);
+                      setPendingRemoveWidget({
+                        id: widget.id,
+                        title: widget.spec.title,
+                      });
                     }
                   : undefined
               }
@@ -234,6 +241,25 @@ export default function CustomWorkspacePage({
         cancelLabel={tPages("cancel")}
         variant="destructive"
         onConfirm={() => void handleDeletePage()}
+      />
+
+      <ConfirmDialog
+        open={pendingRemoveWidget !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingRemoveWidget(null);
+        }}
+        title={tPages("removeWidgetConfirmTitle")}
+        description={tPages("removeWidgetConfirmDescription", {
+          title: pendingRemoveWidget?.title ?? "",
+        })}
+        confirmLabel={tPages("confirmDelete")}
+        cancelLabel={tPages("cancel")}
+        variant="destructive"
+        onConfirm={() => {
+          if (!pendingRemoveWidget) return;
+          void removeWidgetFromPage(page.id, pendingRemoveWidget.id);
+          setPendingRemoveWidget(null);
+        }}
       />
     </div>
   );
