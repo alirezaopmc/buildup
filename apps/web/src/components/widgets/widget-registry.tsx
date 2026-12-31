@@ -90,13 +90,9 @@ function KpiCardContent({
       ? formatUnitLabel(spec.unit, locale)
       : "";
 
-  const shortComparison = comparisonLabel
-    ? comparisonLabel
-        .replace(/^نسبت به\s+/u, "")
-        .replace(/^پایدار نسبت به\s+/u, "")
-        .trim()
-    : delta?.label;
+  const comparisonText = comparisonLabel?.trim() || delta?.label;
 
+  const isSpendMetric = /spend|aov|خرید|مبلغ/i.test(`${spec.id} ${spec.title}`);
   const isUp = delta?.direction === "up";
   const isDown = delta?.direction === "down";
   const deltaArrow = isUp ? "↑" : isDown ? "↓" : "→";
@@ -122,15 +118,20 @@ function KpiCardContent({
         ) : null}
       </div>
 
-      {delta || shortComparison ? (
+      {delta || comparisonText ? (
         <div className="flex min-w-0 items-center justify-between gap-1.5 text-[11px]">
           {delta ? (
             <span
               className={cn(
-                "inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-semibold tabular-nums",
-                isUp && "bg-status-success/12 text-status-success",
-                isDown && "bg-destructive/12 text-destructive",
-                !isUp && !isDown && "bg-muted text-muted-foreground",
+                "inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-semibold",
+                locale === "en" && "tabular-nums",
+                isSpendMetric
+                  ? "bg-muted text-foreground"
+                  : isUp
+                    ? "bg-status-success/12 text-status-success"
+                    : isDown
+                      ? "bg-destructive/12 text-destructive"
+                      : "bg-muted text-muted-foreground",
               )}
             >
               <span aria-hidden="true">{deltaArrow}</span>
@@ -141,9 +142,9 @@ function KpiCardContent({
               </span>
             </span>
           ) : null}
-          {shortComparison ? (
+          {comparisonText ? (
             <span className="truncate text-muted-foreground">
-              {shortComparison}
+              {comparisonText}
             </span>
           ) : null}
         </div>
