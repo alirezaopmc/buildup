@@ -267,6 +267,10 @@ export class WorkerToolRegistry {
     return clone;
   }
 
+  get(name: string): WorkerToolDefinition | undefined {
+    return this.tools.get(name);
+  }
+
   list(): WorkerToolDefinition[] {
     return [...this.tools.values()];
   }

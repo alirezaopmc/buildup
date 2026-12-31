@@ -78,6 +78,83 @@ function formatSourceMapSummary(sourceContext: SourceContextRow): string[] {
   return lines;
 }
 
+function isDeepEqualJson(a: unknown, b: unknown): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (
+    a === null ||
+    b === null ||
+    typeof a !== "object" ||
+    typeof b !== "object"
+  ) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    return a.every((item, idx) => isDeepEqualJson(item, b[idx]));
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA);
+  const keysB = Object.keys(objB);
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  return keysA.every(
+    (key) => Object.hasOwn(objB, key) && isDeepEqualJson(objA[key], objB[key]),
+  );
+}
+
+/**
+ * Strips duplicated MCP `content[0].text` when it is a verbatim JSON copy of
+ * `structuredContent`, cutting context payload size roughly in half without
+ * losing non-text blocks, error flags, or extra metadata.
+ */
+export function compactMcpToolOutput(
+  record: Record<string, unknown>,
+): Record<string, unknown> {
+  if (
+    record.source !== "mcp" ||
+    !record.data ||
+    typeof record.data !== "object" ||
+    Array.isArray(record.data)
+  ) {
+    return record;
+  }
+  const data = record.data as Record<string, unknown>;
+  if (
+    data.structuredContent === undefined ||
+    data.structuredContent === null ||
+    !Array.isArray(data.content) ||
+    data.content.length !== 1
+  ) {
+    return record;
+  }
+  const onlyBlock = data.content[0];
+  if (
+    !onlyBlock ||
+    typeof onlyBlock !== "object" ||
+    Array.isArray(onlyBlock) ||
+    (onlyBlock as Record<string, unknown>).type !== "text" ||
+    typeof (onlyBlock as Record<string, unknown>).text !== "string"
+  ) {
+    return record;
+  }
+  try {
+    const parsed = JSON.parse((onlyBlock as { text: string }).text) as unknown;
+    if (!isDeepEqualJson(parsed, data.structuredContent)) {
+      return record;
+    }
+  } catch {
+    return record;
+  }
+  const { content: _droppedContent, ...restData } = data;
+  return { ...record, data: restData };
+}
+
 export function normalizeMcpJsonSchema(
   raw: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
@@ -151,7 +228,8 @@ export function buildSystemMessage(
     "15. Perform ALL arithmetic, sums, net calculations, and date groupings using `source.query_data` (`aggregate`), `workspace.aggregate_records`, or `workspace.calculate` — never compute sums by hand in prose.",
     "16. Distinguish transaction types and statuses carefully: income/received (دریافتی), expense/paid out (پرداختی), settled (تسویه‌شده), unpaid (پرداخت‌نشده), and reversals (برگشت).",
     "17. If you discover a new route, query parameter, or GET JSON endpoint while answering a follow-up question, update the saved map via `workspace.save_source_map`.",
-    "18. Always reply concisely in the user's language. Use natural localized status labels instead of raw internal enum codes (e.g., avoid appending '(live)'). For a single item, answer cleanly in one sentence or short bullet instead of a table; use compact Markdown tables only when listing 2 or more items across multiple columns.",
+    "18. Tool efficiency: prefer summary/aggregate endpoints over full paginated lists (`page_size: 50`), skip discovery calls (such as `whoami`/`list_sites`) unless you actually need scope/IDs, avoid calling the same list/search tool twice with overlapping filters, and batch independent read tool calls and multiple `workspace.calculate` calls in a single turn.",
+    "19. Always reply concisely in the user's language. Use natural localized status labels instead of raw internal enum codes (e.g., avoid appending '(live)'). For a single item, answer cleanly in one sentence or short bullet instead of a table; use compact Markdown tables only when listing 2 or more items across multiple columns.",
   ];
 
   if (sourceContext) {
@@ -368,7 +446,7 @@ export class AgentWorkerService {
             !Array.isArray(payload)
               ? (payload as Record<string, unknown>)
               : { value: payload };
-          return redactRecord(record);
+          return compactMcpToolOutput(redactRecord(record));
         },
       }));
 

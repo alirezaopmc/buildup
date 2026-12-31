@@ -65,4 +65,52 @@ describe("aggregation helpers", () => {
       { key: "1405/10/09", count: 2, gross: 4_500_000, reversals: 0 },
     ]);
   });
+
+  it("filters ISO and Jalali date strings chronologically instead of by year", () => {
+    const rows = [
+      { date: "2026-12-22", amount: 550_000 },
+      { date: "2026-12-25", amount: 750_000 },
+      { date: "2026-12-28T14:30:00Z", amount: 400_000 },
+      { date: "2026-12-31", amount: 900_000 },
+    ];
+
+    const range = aggregateRecords(rows, {
+      filters: [
+        { field: "date", op: "gte", value: "2026-12-25" },
+        { field: "date", op: "lte", value: "2026-12-31" },
+      ],
+      sortDir: "asc",
+      metrics: [{ as: "total", op: "sum", field: "amount" }],
+    });
+
+    expect(range.totalRecords).toBe(4);
+    expect(range.matchedRecords).toBe(3);
+    expect(range.totals).toEqual({ total: 2_050_000 });
+
+    const exact = aggregateRecords(rows, {
+      filters: [{ field: "date", op: "eq", value: "2026-12-25" }],
+      sortDir: "asc",
+      metrics: [{ as: "total", op: "sum", field: "amount" }],
+    });
+    expect(exact.matchedRecords).toBe(1);
+    expect(exact.totals).toEqual({ total: 750_000 });
+
+    const jalali = aggregateRecords(
+      [
+        { date: "۱۴۰۵/۱۰/۰۱", amount: 100 },
+        { date: "۱۴۰۵/۱۰/۰۹", amount: 250 },
+        { date: "1405/10/10", amount: 300 },
+      ],
+      {
+        filters: [
+          { field: "date", op: "gte", value: "1405/10/9" },
+          { field: "date", op: "neq", value: "1405/10/10" },
+        ],
+        sortDir: "asc",
+        metrics: [{ as: "total", op: "sum", field: "amount" }],
+      },
+    );
+    expect(jalali.matchedRecords).toBe(1);
+    expect(jalali.totals).toEqual({ total: 250 });
+  });
 });
