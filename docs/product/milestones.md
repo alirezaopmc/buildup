@@ -11,11 +11,11 @@ Milestones describe delivery phases only. Active task state belongs in GitHub Is
 
 ## M0 — Foundation & dev environment
 
-- Next.js 16 + React 19 + Bun + Biome + Tailwind v4 scaffolded.
-- `@manovaspace/ui` and `@manovaspace/tokens` (DTCG `brand.tokens.json`) wired with SSR injection.
-- Bilingual `next-intl` routing (`fa` default RTL, `en` LTR).
-- Dev server exposed on `https://buildup.demo.manova.space` via Caddy (`172.18.0.1:10075`).
-- Product docs, PRD, flow specs, and UI decision log scaffolded.
+- Bun workspace monorepo scaffolded (`apps/web`, `apps/api`, `packages/shared`).
+- `apps/web`: Next.js 16 + React 19 + Tailwind v4 + `@manovaspace/ui` + `@manovaspace/tokens` (DTCG `brand.tokens.json`) with bilingual `next-intl` routing (`fa` default RTL, `en` LTR).
+- `apps/api`: NestJS 12 skeleton (`/api`, `/api/health`) bound to `127.0.0.1:10076` consuming `@buildup/shared`.
+- Web dev server exposed on `https://buildup.demo.manova.space` via Caddy (`172.18.0.1:10075`).
+- Docs governance (`docs/README.md`), `CONTRIBUTING.md`, `CHANGELOG.md`, PRD, flow specs, ADRs, and `scripts/check-docs.mjs` in place.
 
 ## M1 — Product definition & specs
 

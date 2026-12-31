@@ -27,14 +27,14 @@ As a visitor opening Buildup, I want to immediately confirm the app loads cleanl
 
 ## States
 
-- Error: Localized error boundary (`src/app/[locale]/error.tsx`) with retry action; global fallback (`src/app/global-error.tsx`) in Persian RTL.
+- Error: Localized error boundary (`apps/web/src/app/[locale]/error.tsx`) with retry action; global fallback (`apps/web/src/app/global-error.tsx`) in Persian RTL.
 - Empty: N/A (static shell cards).
 - Loading: Instant SSR render; no unstyled flash thanks to `OrbitTokensHead`.
 
 ## Rules
 
 - Follow [docs/ui/rules.md](../../ui/rules.md).
-- Keep all copy in `messages/fa.json` and `messages/en.json`.
+- Keep all copy in `apps/web/messages/fa.json` and `apps/web/messages/en.json`.
 - Zero look overrides on `@manovaspace/ui` components.
 
 ## Acceptance
