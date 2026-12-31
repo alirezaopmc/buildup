@@ -5,6 +5,10 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import {
+  AgentThread,
+  AgentThreadMessage,
+  AgentThreadSummary,
+  AgentToolTrace,
   AuthUser,
   DashboardPage,
   DashboardWidgetRecord,
@@ -47,6 +51,10 @@ export interface ReadAuditLogEntry {
   params: Record<string, unknown>;
   dataMode: DataMode;
   durationMs: number;
+}
+
+interface StoredAgentThread extends AgentThread {
+  ownerUserId: string | null;
 }
 
 export const SESSION_TTL_MS = 1000 * 60 * 60 * 24;
@@ -105,6 +113,7 @@ export class InMemoryStore {
   private readonly users = new Map<string, StoredUserRecord>();
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly pages = new Map<string, DashboardPage>();
+  private readonly threads = new Map<string, StoredAgentThread>();
   private readonly auditLog: ReadAuditLogEntry[] = [];
 
   constructor() {
@@ -758,6 +767,123 @@ export class InMemoryStore {
       ...page,
       widgets: [...page.widgets].sort((a, b) => a.position - b.position),
     });
+  }
+
+  // --- Agent Conversation Threads ---
+
+  private toThreadSummary(thread: StoredAgentThread): AgentThreadSummary {
+    return {
+      id: thread.id,
+      sourceId: thread.sourceId,
+      ...(thread.pageId ? { pageId: thread.pageId } : {}),
+      title: thread.title,
+      messageCount: thread.messages.length,
+      createdAt: thread.createdAt,
+      updatedAt: thread.updatedAt,
+    };
+  }
+
+  private toPublicThread(thread: StoredAgentThread): AgentThread {
+    return structuredClone({
+      ...this.toThreadSummary(thread),
+      messages: thread.messages,
+    });
+  }
+
+  listThreads(userId: string | null, sourceId?: string): AgentThreadSummary[] {
+    return [...this.threads.values()]
+      .filter((thread) => thread.ownerUserId === userId)
+      .filter((thread) => (!sourceId ? true : thread.sourceId === sourceId))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((thread) => this.toThreadSummary(thread));
+  }
+
+  getThread(threadId: string, userId: string | null): AgentThread | null {
+    const thread = this.threads.get(threadId);
+    if (!thread || thread.ownerUserId !== userId) {
+      return null;
+    }
+    return this.toPublicThread(thread);
+  }
+
+  appendThreadExchange(input: {
+    threadId?: string;
+    userId: string | null;
+    sourceId: string;
+    pageId?: string;
+    prompt: string;
+    assistantMessage: string;
+    model: string;
+    widgets: WidgetSpec[];
+    toolTraces: AgentToolTrace[];
+    refused: boolean;
+  }): AgentThread {
+    const now = new Date().toISOString();
+    let thread = input.threadId ? this.threads.get(input.threadId) : undefined;
+
+    if (thread && thread.ownerUserId !== input.userId) {
+      thread = undefined;
+    }
+
+    if (!thread) {
+      const id =
+        input.threadId && !this.threads.has(input.threadId)
+          ? input.threadId
+          : `thr-${randomUUID().slice(0, 8)}`;
+      const trimmedPrompt = input.prompt.trim().replace(/\s+/g, " ");
+      const title =
+        trimmedPrompt.length > 60
+          ? `${trimmedPrompt.slice(0, 57)}…`
+          : trimmedPrompt;
+      thread = {
+        id,
+        ownerUserId: input.userId,
+        sourceId: input.sourceId,
+        ...(input.pageId ? { pageId: input.pageId } : {}),
+        title: title || "New conversation",
+        messageCount: 0,
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
+      };
+      this.threads.set(id, thread);
+    }
+
+    const userMsg: AgentThreadMessage = {
+      id: `u-${randomUUID().slice(0, 8)}`,
+      role: "user",
+      text: input.prompt,
+      createdAt: now,
+    };
+
+    const assistantMsg: AgentThreadMessage = {
+      id: `a-${randomUUID().slice(0, 8)}`,
+      role: "assistant",
+      text: input.assistantMessage,
+      model: input.model,
+      widgets: input.widgets,
+      toolTraces: input.toolTraces,
+      refused: input.refused,
+      createdAt: now,
+    };
+
+    thread.messages.push(userMsg, assistantMsg);
+    thread.messageCount = thread.messages.length;
+    thread.updatedAt = now;
+    if (input.pageId) {
+      thread.pageId = input.pageId;
+    }
+
+    return this.toPublicThread(thread);
+  }
+
+  deleteThread(threadId: string, userId: string | null): boolean {
+    const thread = this.threads.get(threadId);
+    if (!thread || thread.ownerUserId !== userId) {
+      return false;
+    }
+    this.threads.delete(threadId);
+    return true;
   }
 
   // --- Read Audit Log ---

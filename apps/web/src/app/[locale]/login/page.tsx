@@ -17,6 +17,32 @@ export async function generateMetadata({
   };
 }
 
+const SESSION_COOKIE_NAME = "buildup_session";
+
+function getInternalApiBaseUrl(): string {
+  const configured = process.env.API_INTERNAL_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, "");
+  }
+  const host = process.env.API_HOST ?? "127.0.0.1";
+  const port = process.env.API_PORT ?? "10076";
+  return `http://${host}:${port}`;
+}
+
+async function hasValidSession(sessionToken: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${getInternalApiBaseUrl()}/api/auth/me`, {
+      headers: {
+        Cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionToken)}`,
+      },
+      cache: "no-store",
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export default async function LoginPage({
   params,
 }: {
@@ -26,7 +52,8 @@ export default async function LoginPage({
   setRequestLocale(locale);
 
   const cookieStore = await cookies();
-  if (cookieStore.has("buildup_session")) {
+  const sessionToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (sessionToken && (await hasValidSession(sessionToken))) {
     redirect({ href: "/workspace", locale });
   }
 

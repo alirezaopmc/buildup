@@ -84,6 +84,34 @@ export const AgentRunResponseSchema = z.object({
 });
 export type AgentRunResponse = z.infer<typeof AgentRunResponseSchema>;
 
+export const AgentThreadMessageSchema = z.object({
+  id: z.string().min(1),
+  role: z.enum(["user", "assistant"]),
+  text: z.string(),
+  model: z.string().optional(),
+  widgets: z.array(WidgetSpecSchema).optional(),
+  toolTraces: z.array(AgentToolTraceSchema).optional(),
+  refused: z.boolean().optional(),
+  createdAt: z.string().min(1),
+});
+export type AgentThreadMessage = z.infer<typeof AgentThreadMessageSchema>;
+
+export const AgentThreadSummarySchema = z.object({
+  id: z.string().min(1),
+  sourceId: z.string().min(1),
+  pageId: z.string().min(1).optional(),
+  title: z.string().min(1),
+  messageCount: z.number().int().min(0),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+export type AgentThreadSummary = z.infer<typeof AgentThreadSummarySchema>;
+
+export const AgentThreadSchema = AgentThreadSummarySchema.extend({
+  messages: z.array(AgentThreadMessageSchema),
+});
+export type AgentThread = z.infer<typeof AgentThreadSchema>;
+
 export const DashboardWidgetRecordSchema = z.object({
   id: z.string().min(1),
   pageId: z.string().min(1),
