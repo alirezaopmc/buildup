@@ -1,8 +1,8 @@
 @layer tokens, theme, base, components, utilities;
-@import "tailwindcss";
 @import "@manovaspace/tokens/fonts.css";
 @import "@manovaspace/tokens/tokens.css";
 @import "@manovaspace/ui/styles.css";
+@import "tailwindcss";
 @source "../../node_modules/@manovaspace/ui/dist";
 
 @custom-variant dark (&:is(.dark *));
