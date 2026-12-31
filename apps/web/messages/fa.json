@@ -444,7 +444,6 @@
     "send": "ارسال",
     "sending": "در حال ارسال...",
     "stop": "توقف",
-    "stepsCount": "{count} گام ابزار",
     "deleteConfirmTitle": "حذف این گفت‌وگو؟",
     "deleteConfirmDescription": "این گفت‌وگو و تاریخچه پیام‌های آن به‌صورت دائمی حذف می‌شود.",
     "confirmDelete": "حذف",
@@ -487,7 +486,6 @@
     },
     "run": {
       "thinking": "دستیار در حال پردازش است...",
-      "toolStep": "اجرای ابزار",
       "cancel": "لغو اجرا",
       "cancelling": "در حال لغو...",
       "cancelledToast": "درخواست لغو اجرا ارسال شد.",

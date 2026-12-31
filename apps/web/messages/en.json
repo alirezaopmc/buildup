@@ -444,7 +444,6 @@
     "send": "Send",
     "sending": "Sending...",
     "stop": "Stop",
-    "stepsCount": "{count} {count, plural, one {tool step} other {tool steps}}",
     "deleteConfirmTitle": "Delete conversation?",
     "deleteConfirmDescription": "This permanently removes the conversation and its message history.",
     "confirmDelete": "Delete",
@@ -487,7 +486,6 @@
     },
     "run": {
       "thinking": "Assistant is thinking...",
-      "toolStep": "Tool execution",
       "cancel": "Cancel run",
       "cancelling": "Cancelling...",
       "cancelledToast": "Cancellation requested.",
