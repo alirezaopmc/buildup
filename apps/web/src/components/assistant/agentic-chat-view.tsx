@@ -64,6 +64,7 @@ import {
 import { useWorkspace } from "@/components/workspace/workspace-context";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import {
+  ApiError,
   apiClient,
   cancelRun,
   createConversation,
@@ -99,14 +100,23 @@ interface SendPromptOptions {
   clearUrlParams?: string[];
 }
 
-function getRunErrorMessage(
-  error: Record<string, unknown> | null | undefined,
-  fallback: string,
-): string {
-  if (error && typeof error.message === "string" && error.message.trim()) {
-    return error.message.trim();
+type ChatRun = Pick<AgentRunDetail, "id" | "status" | "error" | "options">;
+
+function runErrorKey(code: unknown) {
+  switch (code) {
+    case "LLM_CONFIG_REQUIRED":
+      return "errors.modelConfig";
+    case "RUN_TIMEOUT":
+      return "errors.timeout";
+    case "RATE_LIMIT":
+      return "errors.busy";
+    case "INVALID_MODEL_RESPONSE":
+      return "errors.invalidResponse";
+    case "SESSION_UNAVAILABLE":
+      return "errors.sessionExpired";
+    default:
+      return "errors.runFailed";
   }
-  return fallback;
 }
 
 const ACTIVE_STATUS_SET = new Set<AgentRunStatus>(ACTIVE_AGENT_RUN_STATUSES);
@@ -403,7 +413,7 @@ export function AgenticChatView() {
   const [messagesError, setMessagesError] = useState<string | null>(null);
   const [messagesReloadNonce, setMessagesReloadNonce] = useState(0);
 
-  const [activeRun, setActiveRun] = useState<AgentRunDetail | null>(null);
+  const [activeRun, setActiveRun] = useState<ChatRun | null>(null);
   const [interrupts, setInterrupts] = useState<AgentInterrupt[]>([]);
   const [streamingText, setStreamingText] = useState("");
   const [liveTools, setLiveTools] = useState<LiveToolActivity[]>([]);
@@ -417,13 +427,14 @@ export function AgenticChatView() {
   const [composer, setComposer] = useState("");
   const [sending, setSending] = useState(false);
   const [creatingConv, setCreatingConv] = useState(false);
-  const [cancellingRun, setCancellingRun] = useState(false);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [failedQuery, setFailedQuery] = useState<{
     text: string;
     options?: SendPromptOptions;
   } | null>(null);
 
+  const messageRequestRef = useRef(0);
   const seenSequencesRef = useRef<Set<number>>(new Set());
   const lastSequenceRef = useRef<number>(0);
   const streamingEpochRef = useRef<number>(0);
@@ -617,8 +628,13 @@ export function AgenticChatView() {
         clearStreamingEpoch?: number;
       },
     ) => {
+      const request = ++messageRequestRef.current;
       const data = await listConversationMessages(conversationId);
-      if (selectedIdRef.current === conversationId) {
+      if (
+        request === messageRequestRef.current &&
+        selectedIdRef.current === conversationId
+      ) {
+        setMessagesError(null);
         setMessages(data);
         if (
           options?.clearStreamingForRunId &&
@@ -648,6 +664,7 @@ export function AgenticChatView() {
   // Load selected conversation's messages, active/failed run, and interrupts.
   useEffect(() => {
     void messagesReloadNonce;
+    const request = ++messageRequestRef.current;
     if (!selectedId) {
       setMessages([]);
       setActiveRun(null);
@@ -681,7 +698,7 @@ export function AgenticChatView() {
     void (async () => {
       try {
         const msgs = await listConversationMessages(selectedId);
-        if (cancelled) return;
+        if (cancelled || request !== messageRequestRef.current) return;
         setMessages(msgs);
 
         if (sendingRef.current) {
@@ -702,14 +719,20 @@ export function AgenticChatView() {
 
         const targetRunId = conv?.activeRunId ?? lastMessageRunId;
         if (targetRunId) {
-          const detail = await getRunDetail(targetRunId).catch(() => null);
-          if (cancelled || sendingRef.current) return;
+          const detail = await getRunDetail(targetRunId);
+          if (
+            cancelled ||
+            sendingRef.current ||
+            request !== messageRequestRef.current
+          )
+            return;
 
           if (
             detail &&
             (Boolean(conv?.activeRunId) ||
               isActiveRunStatus(detail.status) ||
-              detail.status === "failed")
+              detail.status === "failed" ||
+              detail.status === "cancelled")
           ) {
             setActiveRun(detail);
             setLiveTools(
@@ -725,11 +748,7 @@ export function AgenticChatView() {
               })),
             );
 
-            if (detail.status === "failed") {
-              setStreamError(
-                getRunErrorMessage(detail.error, t("errors.runFailed")),
-              );
-            } else if (isActiveRunStatus(detail.status)) {
+            if (isActiveRunStatus(detail.status)) {
               const runInterrupts = await listRunInterrupts(detail.id).catch(
                 () => [] as AgentInterrupt[],
               );
@@ -738,11 +757,9 @@ export function AgenticChatView() {
             }
           }
         }
-      } catch (err) {
-        if (cancelled) return;
-        setMessagesError(
-          err instanceof Error ? err.message : t("errors.loadMessages"),
-        );
+      } catch {
+        if (cancelled || request !== messageRequestRef.current) return;
+        setMessagesError(t("errors.loadMessages"));
       } finally {
         if (!cancelled) {
           setLoadingMessages(false);
@@ -760,6 +777,80 @@ export function AgenticChatView() {
   const shouldStreamRun =
     Boolean(activeRunId) && isActiveRunStatus(activeRunStatus);
 
+  const finishRun = useCallback(
+    (runId: string, status: AgentRunStatus, error: ChatRun["error"] = null) => {
+      if (activeRunIdRef.current !== runId) return;
+      setActiveRun((prev) =>
+        prev?.id === runId ? { ...prev, status, error } : prev,
+      );
+      setConversations((prev) =>
+        prev.map((item) =>
+          item.activeRunId === runId ? { ...item, activeRunId: null } : item,
+        ),
+      );
+      setStreamError(null);
+      setActionError(null);
+      setStreamingText("");
+      setInterrupts([]);
+      if (status === "completed") void refreshWorkspace();
+      const conversationId = selectedIdRef.current;
+      if (conversationId) {
+        void refreshMessages(conversationId).catch(() => {
+          if (activeRunIdRef.current === runId)
+            setMessagesError(t("errors.loadMessages"));
+        });
+      }
+    },
+    [refreshMessages, refreshWorkspace, t],
+  );
+
+  const reconcileRun = useCallback(
+    (detail: AgentRunDetail) => {
+      if (activeRunIdRef.current !== detail.id) return;
+      if (!isActiveRunStatus(detail.status)) {
+        finishRun(detail.id, detail.status, detail.error);
+        return;
+      }
+      setActiveRun((prev) =>
+        prev?.id === detail.id && isActiveRunStatus(prev.status)
+          ? detail
+          : prev,
+      );
+      if (detail.status.startsWith("waiting_"))
+        void refreshInterrupts(detail.id);
+    },
+    [finishRun, refreshInterrupts],
+  );
+
+  // SSE is a notification channel. Poll the durable run independently so a
+  // lost terminal frame, an idle proxy, or a worker crash cannot lock chat.
+  useEffect(() => {
+    if (!activeRunId || !shouldStreamRun) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    const sync = async () => {
+      try {
+        const detail = await getRunDetail(activeRunId);
+        if (disposed || activeRunIdRef.current !== activeRunId) return;
+        reconcileRun(detail);
+        if (!isActiveRunStatus(detail.status)) return;
+        if (failures >= 2 && streamStateRef.current !== "error")
+          setStreamError(null);
+        failures = 0;
+      } catch {
+        if (!disposed && ++failures >= 2)
+          setStreamError(t("errors.streamDisconnected"));
+      }
+      if (!disposed) timer = setTimeout(sync, 6000);
+    };
+    timer = setTimeout(sync, 3000);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [activeRunId, shouldStreamRun, reconcileRun, t]);
+
   // Durable SSE stream with cookie auth, sequence deduplication, and reconnect.
   useEffect(() => {
     // Re-run stream connection when an interrupt response triggers a manual reconnect.
@@ -776,7 +867,12 @@ export function AgenticChatView() {
     let reachedTerminal = false;
 
     const handleEnvelope = (envelope: AgUiEnvelope) => {
-      if (seenSequencesRef.current.has(envelope.sequence)) {
+      if (
+        cancelled ||
+        reachedTerminal ||
+        envelope.runId !== activeRunIdRef.current ||
+        seenSequencesRef.current.has(envelope.sequence)
+      ) {
         return;
       }
       seenSequencesRef.current.add(envelope.sequence);
@@ -913,74 +1009,18 @@ export function AgenticChatView() {
           break;
         }
 
-        case "RUN_FINISHED": {
+        case "RUN_FINISHED":
           reachedTerminal = true;
-          const targetConvId = selectedIdRef.current;
-          const targetRunId = envelope.runId;
-          const targetEpoch = streamingEpochRef.current;
-          setActiveRun((prev) =>
-            prev && prev.id === targetRunId
-              ? { ...prev, status: "completed" }
-              : prev,
-          );
-          setConversations((prev) =>
-            prev.map((item) =>
-              item.activeRunId === targetRunId
-                ? { ...item, activeRunId: null }
-                : item,
-            ),
-          );
-          void refreshWorkspace();
-          if (targetConvId) {
-            void refreshMessages(targetConvId, {
-              clearStreamingForRunId: targetRunId,
-              clearStreamingEpoch: targetEpoch,
-            }).catch(() => {});
-          } else if (
-            activeRunIdRef.current === targetRunId &&
-            streamingEpochRef.current === targetEpoch
-          ) {
-            setStreamingText("");
-          }
-          void refreshInterrupts(targetRunId);
-          void getRunDetail(targetRunId)
-            .then((detail) => {
-              if (!cancelled && activeRunIdRef.current === targetRunId) {
-                setActiveRun(detail);
-              }
-            })
-            .catch(() => {});
+          finishRun(envelope.runId, "completed");
           break;
-        }
-
         case "RUN_ERROR": {
           reachedTerminal = true;
-          const isCancelled = envelope.value?.reason === "cancelled";
-          setActiveRun((prev) =>
-            prev && prev.id === envelope.runId
-              ? {
-                  ...prev,
-                  status: isCancelled ? "cancelled" : "failed",
-                  error: isCancelled
-                    ? null
-                    : { message: envelope.message ?? t("errors.runFailed") },
-                }
-              : prev,
+          const stopped = envelope.value?.reason === "cancelled";
+          finishRun(
+            envelope.runId,
+            stopped ? "cancelled" : "failed",
+            stopped ? null : { code: envelope.value?.code },
           );
-          setConversations((prev) =>
-            prev.map((item) =>
-              item.activeRunId === envelope.runId
-                ? { ...item, activeRunId: null }
-                : item,
-            ),
-          );
-          setStreamError(
-            isCancelled ? null : (envelope.message ?? t("errors.runFailed")),
-          );
-          if (selectedIdRef.current) {
-            void refreshMessages(selectedIdRef.current);
-          }
-          void refreshInterrupts(envelope.runId);
           break;
         }
 
@@ -1011,8 +1051,8 @@ export function AgenticChatView() {
             void refreshInterrupts(envelope.runId);
             void getRunDetail(envelope.runId)
               .then((detail) => {
-                if (!cancelled && activeRunIdRef.current === envelope.runId) {
-                  setActiveRun(detail);
+                if (!cancelled && !reachedTerminal) {
+                  reconcileRun(detail);
                 }
               })
               .catch(() => {});
@@ -1029,6 +1069,9 @@ export function AgenticChatView() {
       if (cancelled || reachedTerminal) return;
       const controller = new AbortController();
       currentController = controller;
+      // Keepalives arrive every 15s. Reconnect a half-open stream after two misses.
+      const disconnect = () => controller.abort();
+      let idle = setTimeout(disconnect, 35_000);
       setStreamState(attempt === 0 ? "connecting" : "reconnecting");
 
       try {
@@ -1051,7 +1094,6 @@ export function AgenticChatView() {
           throw new Error(`SSE error (${response.status})`);
         }
 
-        attempt = 0;
         setStreamState("streaming");
         setStreamError(null);
 
@@ -1062,6 +1104,8 @@ export function AgenticChatView() {
         while (!cancelled) {
           const { done, value } = await reader.read();
           if (done) break;
+          clearTimeout(idle);
+          idle = setTimeout(disconnect, 35_000);
           buffer += decoder.decode(value, { stream: true });
           const normalized = buffer.replace(/\r\n/g, "\n");
           const blocks = normalized.split("\n\n");
@@ -1078,6 +1122,7 @@ export function AgenticChatView() {
             try {
               const envelope = JSON.parse(dataLines.join("\n")) as AgUiEnvelope;
               if (envelope && typeof envelope.sequence === "number") {
+                attempt = 0;
                 handleEnvelope(envelope);
               }
             } catch {
@@ -1091,42 +1136,15 @@ export function AgenticChatView() {
           return;
         }
 
-        const detail = await getRunDetail(activeRunId).catch(() => null);
-        if (cancelled) return;
-        if (detail) {
-          setActiveRun(detail);
-          if (!isActiveRunStatus(detail.status)) {
-            reachedTerminal = true;
-            setStreamState("idle");
-            const targetConvId = selectedIdRef.current;
-            const targetEpoch = streamingEpochRef.current;
-            if (targetConvId) {
-              void refreshMessages(targetConvId, {
-                clearStreamingForRunId: activeRunId,
-                clearStreamingEpoch: targetEpoch,
-              }).catch(() => {});
-            } else if (
-              activeRunIdRef.current === activeRunId &&
-              streamingEpochRef.current === targetEpoch
-            ) {
-              setStreamingText("");
-            }
-            void refreshInterrupts(activeRunId);
-            return;
-          }
-        }
-
         throw new Error("Stream closed unexpectedly");
-      } catch (err) {
-        if (cancelled || controller.signal.aborted || reachedTerminal) {
+      } catch {
+        if (cancelled || reachedTerminal) {
           return;
         }
         attempt += 1;
         if (attempt > 6) {
           setStreamState("error");
-          setStreamError(
-            err instanceof Error ? err.message : t("errors.streamDisconnected"),
-          );
+          setStreamError(t("errors.streamDisconnected"));
           return;
         }
         const delayMs = Math.min(1000 * 2 ** (attempt - 1), 8000);
@@ -1134,6 +1152,8 @@ export function AgenticChatView() {
         reconnectTimer = setTimeout(() => {
           void connect();
         }, delayMs);
+      } finally {
+        clearTimeout(idle);
       }
     };
 
@@ -1150,6 +1170,8 @@ export function AgenticChatView() {
     activeRunId,
     shouldStreamRun,
     streamNonce,
+    reconcileRun,
+    finishRun,
     locale,
     refreshMessages,
     refreshInterrupts,
@@ -1164,7 +1186,8 @@ export function AgenticChatView() {
       liveTools.length > 0 ||
       actionError ||
       streamError ||
-      activeRun?.status === "failed"
+      activeRun?.status === "failed" ||
+      activeRun?.status === "cancelled"
     ) {
       messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
@@ -1225,7 +1248,13 @@ export function AgenticChatView() {
   const sendPrompt = useCallback(
     async (rawText: string, options?: SendPromptOptions) => {
       const text = rawText.trim();
-      if (!text || sending || isActiveRunStatus(activeRun?.status)) return;
+      if (
+        !text ||
+        sendingRef.current ||
+        sending ||
+        isActiveRunStatus(activeRun?.status)
+      )
+        return;
 
       sendingRef.current = true;
       setSending(true);
@@ -1241,8 +1270,8 @@ export function AgenticChatView() {
       lastSequenceRef.current = 0;
 
       let createdConversationId: string | null = null;
+      let conversationId = options?.forceNew ? null : selectedId;
       try {
-        let conversationId = options?.forceNew ? null : selectedId;
         if (!conversationId) {
           const explicitTitle = options?.title?.trim().slice(0, 60);
           const created = await createConversation(
@@ -1270,7 +1299,8 @@ export function AgenticChatView() {
               }
             : {}),
         });
-        setComposer("");
+        if (selectedIdRef.current !== conversationId) return;
+        setComposer((draft) => (draft.trim() === text ? "" : draft));
         if (textareaRef.current) {
           textareaRef.current.style.height = "auto";
         }
@@ -1291,10 +1321,37 @@ export function AgenticChatView() {
           ),
         );
 
-        await refreshMessages(conversationId);
-        const detail = await getRunDetail(started.runId);
-        setActiveRun(detail);
+        // A 202 already owns the conversation. Show Stop immediately, even
+        // if the subsequent messages request or stream is unavailable.
+        activeRunIdRef.current = started.runId;
+        setActiveRun({
+          id: started.runId,
+          status: started.status,
+          error: null,
+          options: options?.sourceId ? { sourceId: options.sourceId } : null,
+        });
+        void refreshMessages(conversationId).catch(() => {
+          if (activeRunIdRef.current === started.runId)
+            setMessagesError(t("errors.loadMessages"));
+        });
       } catch (err) {
+        if (conversationId && selectedIdRef.current !== conversationId) return;
+        if (
+          conversationId &&
+          (!(err instanceof ApiError) ||
+            err.status === 409 ||
+            err.status >= 500)
+        ) {
+          // The POST may have succeeded even if its response was lost.
+          const list = await listConversations().catch(() => null);
+          if (selectedIdRef.current !== conversationId) return;
+          if (list?.find((item) => item.id === conversationId)?.activeRunId) {
+            conversationsRef.current = list;
+            setConversations(list);
+            setMessagesReloadNonce((n) => n + 1);
+            return;
+          }
+        }
         setFailedQuery({
           text,
           options:
@@ -1303,7 +1360,9 @@ export function AgenticChatView() {
               : options,
         });
         setActionError(
-          err instanceof Error ? err.message : t("errors.sendMessage"),
+          err instanceof ApiError && err.status === 422
+            ? t("errors.modelConfig")
+            : t("errors.sendMessage"),
         );
       } finally {
         sendingRef.current = false;
@@ -1357,67 +1416,41 @@ export function AgenticChatView() {
   }
 
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !isActiveRunStatus(activeRun?.status)
+    ) {
       event.preventDefault();
       void sendPrompt(composer);
     }
   }
 
   async function handleCancelRun() {
-    if (!activeRun || cancellingRun || !isActiveRunStatus(activeRun.status)) {
+    if (
+      !activeRun ||
+      cancellingId === activeRun.id ||
+      !isActiveRunStatus(activeRun.status)
+    )
       return;
-    }
-    setCancellingRun(true);
+    const id = activeRun.id;
+    setCancellingId(id);
     setActionError(null);
     try {
-      const res = await cancelRun(activeRun.id);
-      const requestedAt =
-        activeRun.cancelRequestedAt ?? new Date().toISOString();
+      const res = await cancelRun(id);
+      if (activeRunIdRef.current !== id) return;
       if (res.status === "cancelled") {
-        setActiveRun((prev) =>
-          prev
-            ? {
-                ...prev,
-                status: "cancelled",
-                cancelRequestedAt: prev.cancelRequestedAt ?? requestedAt,
-                error: null,
-              }
-            : prev,
-        );
-        setConversations((prev) =>
-          prev.map((item) =>
-            item.id === selectedId && item.activeRunId === activeRun.id
-              ? { ...item, activeRunId: null }
-              : item,
-          ),
-        );
-        setStreamError(null);
-        void refreshInterrupts(activeRun.id);
-        toast({ title: t("run.cancelledDoneToast") });
+        finishRun(id, "cancelled");
       } else {
-        setActiveRun((prev) =>
-          prev
-            ? {
-                ...prev,
-                status: res.status,
-                cancelRequestedAt: prev.cancelRequestedAt ?? requestedAt,
-              }
-            : prev,
-        );
-        if (
-          streamStateRef.current === "error" ||
-          streamStateRef.current === "idle"
-        ) {
-          setStreamNonce((prev) => prev + 1);
-        }
-        toast({ title: t("run.cancelledToast") });
+        const detail = await getRunDetail(id);
+        if (!isActiveRunStatus(detail.status))
+          finishRun(id, detail.status, detail.error);
+        else toast({ title: t("run.cancelledToast") });
       }
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : t("errors.cancelRun"),
-      );
+    } catch {
+      if (activeRunIdRef.current === id) setActionError(t("errors.cancelRun"));
     } finally {
-      setCancellingRun(false);
+      setCancellingId((prev) => (prev === id ? null : prev));
     }
   }
 
@@ -1432,33 +1465,22 @@ export function AgenticChatView() {
       ) {
         setStreamNonce((prev) => prev + 1);
       }
-      if (activeRunIdRef.current) {
-        const currentRunId = activeRunIdRef.current;
-        void getRunDetail(currentRunId)
-          .then((detail) => {
-            if (activeRunIdRef.current === currentRunId) {
-              setActiveRun(detail);
-              if (!isActiveRunStatus(detail.status)) {
-                setConversations((prev) =>
-                  prev.map((item) =>
-                    item.activeRunId === detail.id
-                      ? { ...item, activeRunId: null }
-                      : item,
-                  ),
-                );
-              }
-            }
-          })
+      if (activeRunIdRef.current === updated.runId) {
+        void getRunDetail(updated.runId)
+          .then(reconcileRun)
           .catch(() => {});
-        void refreshInterrupts(currentRunId);
+        void refreshInterrupts(updated.runId);
       }
     },
-    [refreshInterrupts],
+    [refreshInterrupts, reconcileRun],
   );
 
   const pendingInterrupts = useMemo(
-    () => interrupts.filter((item) => item.status === "pending"),
-    [interrupts],
+    () =>
+      shouldStreamRun
+        ? interrupts.filter((item) => item.status === "pending")
+        : [],
+    [interrupts, shouldStreamRun],
   );
 
   const recentResolvedInterrupts = useMemo(
@@ -1499,13 +1521,13 @@ export function AgenticChatView() {
   const lastUserMessage = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       const msg = messages[i];
-      if (msg && msg.role === "user") {
+      if (msg && msg.role === "user" && msg.runId === activeRunId) {
         const text = extractMessageText(msg).trim();
         if (text) return { message: msg, text };
       }
     }
     return null;
-  }, [messages]);
+  }, [messages, activeRunId]);
 
   async function handleRetryFailedQuery() {
     if (!failedQuery || sending || isActiveRunStatus(activeRun?.status)) {
@@ -1531,10 +1553,20 @@ export function AgenticChatView() {
     (item) => item.id === selectedId,
   );
   const runIsActive = isActiveRunStatus(activeRun?.status);
-  const runIsCancelling = Boolean(
-    runIsActive && (cancellingRun || activeRun?.cancelRequestedAt),
-  );
+  const runIsCancelling = runIsActive && cancellingId === activeRunId;
   const liveTool = runIsActive ? liveTools.at(-1) : undefined;
+  const [slowRun, setSlowRun] = useState(false);
+  useEffect(() => {
+    setSlowRun(false);
+    if (
+      !activeRunId ||
+      !shouldStreamRun ||
+      activeRunStatus?.startsWith("waiting_")
+    )
+      return;
+    const timer = setTimeout(() => setSlowRun(true), 30_000);
+    return () => clearTimeout(timer);
+  }, [activeRunId, shouldStreamRun, activeRunStatus]);
   const savedTool = useMemo(() => latestSavedTool(messages), [messages]);
   const isEmptyThread =
     !loadingMessages &&
@@ -1544,9 +1576,10 @@ export function AgenticChatView() {
     !streamingText &&
     pendingInterrupts.length === 0;
   const needsLlmConfig =
-    Boolean(llmSettings) &&
-    !llmSettings?.configured &&
-    !llmSettings?.serverFallbackConfigured;
+    activeRun?.error?.code === "LLM_CONFIG_REQUIRED" ||
+    (Boolean(llmSettings) &&
+      !llmSettings?.configured &&
+      !llmSettings?.serverFallbackConfigured);
 
   return (
     <div className="flex h-full min-h-0 w-full bg-background">
@@ -1856,7 +1889,20 @@ export function AgenticChatView() {
                     aria-hidden
                   />
                   <AlertDescription className="min-w-0 flex-1">
-                    {t("run.cancelledNotice")}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {t("run.cancelledNotice")}
+                      {lastUserMessage && !failedQuery ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={sending}
+                          onClick={() => void handleRetryLastQuery()}
+                        >
+                          {t("common.retry")}
+                        </Button>
+                      ) : null}
+                    </div>
                   </AlertDescription>
                 </div>
               </Alert>
@@ -1879,12 +1925,11 @@ export function AgenticChatView() {
                       <div className="flex flex-col items-start gap-2">
                         <span>
                           {streamError ??
-                            getRunErrorMessage(
-                              activeRun?.error,
-                              t("errors.runFailed"),
-                            )}
+                            t(runErrorKey(activeRun?.error?.code))}
                         </span>
-                        {activeRun?.status === "failed" && lastUserMessage ? (
+                        {activeRun?.status === "failed" &&
+                        lastUserMessage &&
+                        !failedQuery ? (
                           <Button
                             type="button"
                             variant="outline"
@@ -1894,7 +1939,7 @@ export function AgenticChatView() {
                           >
                             {t("common.retry")}
                           </Button>
-                        ) : streamState === "error" && activeRunId ? (
+                        ) : streamError && shouldStreamRun ? (
                           <Button
                             type="button"
                             variant="outline"
@@ -1969,6 +2014,15 @@ export function AgenticChatView() {
               </Link>
             ) : null}
 
+            {slowRun &&
+            runIsActive &&
+            !streamError &&
+            !runIsCancelling &&
+            !pendingInterrupts.length ? (
+              <p role="status" className="text-xs text-muted-foreground">
+                {t("run.slow")}
+              </p>
+            ) : null}
             {pendingInterrupts.length > 0 ? (
               <Alert variant="warning">
                 <div className="flex items-start gap-2.5">
@@ -1991,7 +2045,7 @@ export function AgenticChatView() {
                 ref={textareaRef}
                 value={composer}
                 rows={1}
-                disabled={sending || runIsActive}
+                disabled={sending}
                 placeholder={t("composerPlaceholder")}
                 aria-label={t("composerPlaceholder")}
                 className="max-h-36 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 max-lg:min-h-11 max-lg:py-2.5"

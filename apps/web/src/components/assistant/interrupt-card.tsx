@@ -181,8 +181,8 @@ export function InterruptCard({
     try {
       const updated = await respondInterrupt(interrupt.id, { response });
       onUpdated(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("submitError"));
+    } catch {
+      setError(t("submitError"));
     } finally {
       setSubmitting(false);
     }
@@ -236,14 +236,14 @@ export function InterruptCard({
         setError(
           err.status === 410
             ? t("sessionUnavailableError")
-            : err.message || t("secretSubmitError"),
+            : t("secretSubmitError"),
         );
         onUpdated({
           ...interrupt,
           status: err.status === 410 ? "failed" : interrupt.status,
         });
       } else {
-        setError(err instanceof Error ? err.message : t("secretSubmitError"));
+        setError(t("secretSubmitError"));
       }
     } finally {
       setSubmitting(false);
@@ -332,8 +332,8 @@ export function InterruptCard({
       const updated = await cancelInterrupt(interrupt.id);
       clearSecretInputs();
       onUpdated(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("cancelError"));
+    } catch {
+      setError(t("cancelError"));
     } finally {
       setCancelling(false);
     }

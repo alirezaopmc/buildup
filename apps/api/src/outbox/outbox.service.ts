@@ -73,7 +73,10 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
         eventType: input.eventType,
         aggregateType: input.aggregateType,
         aggregateId: input.aggregateId,
-        payload: redactRecord(input.payload),
+        payload: redactRecord({
+          ...input.payload,
+          mock: this.configService.llmMode === "mock",
+        }),
         status: "pending",
         attempts: 0,
         availableAt: input.availableAt ?? new Date(),
@@ -107,6 +110,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
               WHERE status IN ('pending', 'failed')
                 AND available_at <= NOW()
                 AND attempts < $2
+                AND COALESCE(payload->>'mock', 'false') = $3
               ORDER BY available_at ASC, created_at ASC
               LIMIT $1
               FOR UPDATE SKIP LOCKED
@@ -118,7 +122,11 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
             WHERE o.id = next_events.id
             RETURNING o.id, o.event_type, o.aggregate_type, o.aggregate_id, o.payload, o.attempts
           `,
-          [limit, MAX_OUTBOX_ATTEMPTS],
+          [
+            limit,
+            MAX_OUTBOX_ATTEMPTS,
+            String(this.configService.llmMode === "mock"),
+          ],
         );
         await client.query("COMMIT");
         claimed = result.rows;

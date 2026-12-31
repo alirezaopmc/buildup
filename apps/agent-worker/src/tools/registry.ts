@@ -8,6 +8,7 @@ import {
 } from "@buildup/shared";
 import { z } from "zod";
 
+import { withAbort } from "../common/run-errors.js";
 import type { RunRepository } from "../db/run-repository.js";
 
 export const INTERRUPT_TOOL_NAMES = new Set<string>([
@@ -330,14 +331,18 @@ export class WorkerToolRegistry {
     const combinedSignal = AbortSignal.any([params.signal, timeoutSignal]);
 
     try {
-      const result = await tool.execute(parsedInput, {
-        userId: params.userId,
-        conversationId: params.conversationId ?? "",
-        runId: params.runId,
-        activeBrowserSessionId: params.activeBrowserSessionId ?? null,
-        sourceId: params.sourceId ?? null,
-        signal: combinedSignal,
-      });
+      if (await this.repository.isCancelRequested(params.runId))
+        throw new Error("Run cancelled");
+      const result = await withAbort(combinedSignal, () =>
+        tool.execute(parsedInput, {
+          userId: params.userId,
+          conversationId: params.conversationId ?? "",
+          runId: params.runId,
+          activeBrowserSessionId: params.activeBrowserSessionId ?? null,
+          sourceId: params.sourceId ?? null,
+          signal: combinedSignal,
+        }),
+      );
       const safeOutput = redactRecord(result);
       await this.repository.completeToolExecution(
         begun.executionId,

@@ -100,7 +100,8 @@ export function loadAgentWorkerConfig(): AgentWorkerConfig {
     openaiBaseUrl: d.OPENAI_BASE_URL?.trim() || undefined,
     openaiApiKey: d.OPENAI_API_KEY?.trim() || undefined,
     openaiModel: d.OPENAI_MODEL,
-    llmMode: d.LLM_MODE,
+    llmMode:
+      d.LLM_MODE === "mock" && d.NODE_ENV !== "test" ? "auto" : d.LLM_MODE,
     workerId: d.WORKER_ID?.trim() || `agent-worker-${randomUUID().slice(0, 8)}`,
     leaseTtlMs: d.AGENT_LEASE_TTL_MS,
     concurrency: d.AGENT_CONCURRENCY,

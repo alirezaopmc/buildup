@@ -1,4 +1,5 @@
 import {
+  ACTIVE_AGENT_RUN_STATUSES,
   type AgentRunDetail,
   type AgentRunStatus,
   redactRecord,
@@ -6,8 +7,8 @@ import {
   type ToolExecutionStatus,
   type ToolSource,
 } from "@buildup/shared";
-import { Injectable, NotFoundException } from "@nestjs/common";
-import { and, asc, eq, inArray, isNull, lt, notInArray, or } from "drizzle-orm";
+import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { and, asc, eq, inArray } from "drizzle-orm";
 
 import { DbService } from "../db/db.service.js";
 import {
@@ -128,21 +129,8 @@ export class RunsService {
           .where(
             and(
               eq(agentRuns.id, runId),
-              or(
-                inArray(agentRuns.status, [
-                  "queued",
-                  "waiting_for_user",
-                  "waiting_for_approval",
-                  "waiting_for_browser",
-                ]),
-                and(
-                  eq(agentRuns.status, "resuming"),
-                  or(
-                    isNull(agentRuns.leaseOwner),
-                    lt(agentRuns.leaseExpiresAt, now),
-                  ),
-                ),
-              ),
+              eq(agentRuns.userId, userId),
+              inArray(agentRuns.status, ACTIVE_AGENT_RUN_STATUSES),
             ),
           )
           .returning();
@@ -157,13 +145,23 @@ export class RunsService {
           .where(
             and(
               eq(agentInterrupts.runId, runId),
-              eq(agentInterrupts.status, "pending"),
+              inArray(agentInterrupts.status, ["pending", "validating"]),
             ),
           )
           .returning({
             id: agentInterrupts.id,
             type: agentInterrupts.type,
           });
+
+        await tx
+          .update(toolExecutions)
+          .set({ status: "cancelled", completedAt: now })
+          .where(
+            and(
+              eq(toolExecutions.runId, runId),
+              inArray(toolExecutions.status, ["pending", "running"]),
+            ),
+          );
 
         await tx
           .update(conversations)
@@ -179,49 +177,42 @@ export class RunsService {
       },
     );
 
-    if (immediatelyCancelled) {
-      for (const interrupt of immediatelyCancelled.cancelledInterrupts) {
-        await this.eventsService.appendEvent({
-          conversationId: existing.conversationId,
-          runId: existing.id,
-          eventType: "interrupt.cancelled",
-          payload: {
-            interruptId: interrupt.id,
-            type: interrupt.type,
-          },
-        });
-      }
-      await this.eventsService.appendEvent({
-        conversationId: existing.conversationId,
-        runId: existing.id,
-        eventType: "run.failed",
-        payload: { reason: "cancelled", message: "Run cancelled by user" },
-      });
-      await this.queueService.publishRunCancel(runId);
+    if (!immediatelyCancelled) {
+      // Completion won the race with Stop.
+      const run = await this.assertOwnedRun(userId, runId);
       return {
-        runId: immediatelyCancelled.run.id,
-        status: "cancelled",
+        runId,
+        status: run.status as AgentRunStatus,
         cancelRequested: true,
       };
     }
 
-    await this.dbService.db
-      .update(agentRuns)
-      .set({ cancelRequestedAt: now, updatedAt: now })
-      .where(
-        and(
-          eq(agentRuns.id, runId),
-          notInArray(agentRuns.status, ["completed", "failed", "cancelled"]),
-        ),
+    // The DB transition is authoritative even if the notification channel fails.
+    const notifyWorker = this.queueService.publishRunCancel(runId).catch(() => {
+      Logger.warn(
+        `Could not publish cancellation for ${runId}`,
+        RunsService.name,
       );
-
-    await this.queueService.publishRunCancel(runId);
-
-    const updated = await this.assertOwnedRun(userId, runId);
-    return {
-      runId: updated.id,
-      status: updated.status as AgentRunStatus,
-      cancelRequested: true,
-    };
+    });
+    try {
+      for (const interrupt of immediatelyCancelled.cancelledInterrupts) {
+        await this.eventsService.appendEvent({
+          conversationId: existing.conversationId,
+          runId,
+          eventType: "interrupt.cancelled",
+          payload: { interruptId: interrupt.id, type: interrupt.type },
+        });
+      }
+      await this.eventsService.appendEvent({
+        conversationId: existing.conversationId,
+        runId,
+        eventType: "run.failed",
+        payload: { reason: "cancelled", message: "Run cancelled by user" },
+      });
+    } catch {
+      Logger.warn(`Could not emit cancellation for ${runId}`, RunsService.name);
+    }
+    await notifyWorker;
+    return { runId, status: "cancelled", cancelRequested: true };
   }
 }

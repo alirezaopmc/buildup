@@ -225,7 +225,10 @@ export function loadEnv(): AppConfig {
     openaiBaseUrl: data.OPENAI_BASE_URL,
     openaiApiKey: data.OPENAI_API_KEY,
     openaiModel: data.OPENAI_MODEL,
-    llmMode: data.LLM_MODE,
+    llmMode:
+      data.LLM_MODE === "mock" && data.NODE_ENV !== "test"
+        ? "auto"
+        : data.LLM_MODE,
     secretsEncryptionKey: data.SECRETS_ENCRYPTION_KEY?.trim() || undefined,
     allowPrivateLlmEndpoints: data.ALLOW_PRIVATE_LLM_ENDPOINTS === "true",
     internalWorkerSecret: data.INTERNAL_WORKER_SECRET,

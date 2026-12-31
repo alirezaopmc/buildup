@@ -1,5 +1,5 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
-import { and, eq, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, lte, ne, or, sql } from "drizzle-orm";
 
 import {
   type ReconcileWorkersResponse,
@@ -14,7 +14,10 @@ import {
   browserControlLeases,
   browserSessions,
   conversations,
+  toolExecutions,
 } from "../db/schema.js";
+
+import { EventsService } from "../events/events.service.js";
 
 export interface MaintenanceSweepResult {
   workers: ReconcileWorkersResponse;
@@ -32,6 +35,7 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
     private readonly dbService: DbService,
     private readonly configService: AppConfigService,
     private readonly sessionManagerService: SessionManagerService,
+    private readonly eventsService: EventsService,
   ) {}
 
   onModuleInit(): void {
@@ -39,7 +43,9 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     this.timer = setInterval(() => {
-      void this.runSweep();
+      void this.runSweep().catch(() => {
+        /* logged by runSweep */
+      });
     }, this.configService.maintenanceIntervalMs);
     this.timer.unref?.();
   }
@@ -114,7 +120,7 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
         })
         .where(
           and(
-            eq(agentInterrupts.status, "pending"),
+            inArray(agentInterrupts.status, ["pending", "validating"]),
             lte(agentInterrupts.expiresAt, now),
           ),
         )
@@ -126,16 +132,35 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
           .set({
             status: "failed",
             completedAt: now,
+            leaseOwner: null,
+            leaseExpiresAt: null,
             error: {
-              code: "lease_expired",
-              message: "Run lease expired and was swept by maintenance",
+              code: "RUN_TIMEOUT",
+              message: "The request timed out. Please retry.",
             },
             updatedAt: now,
           })
           .where(
-            and(
-              inArray(agentRuns.status, ["running", "resuming"]),
-              sql`${agentRuns.leaseExpiresAt} < NOW() - INTERVAL '5 minutes'`,
+            or(
+              and(
+                eq(agentRuns.status, "running"),
+                sql`COALESCE(${agentRuns.leaseExpiresAt}, ${agentRuns.updatedAt}) < NOW() - INTERVAL '30 seconds'`,
+              ),
+              and(
+                inArray(agentRuns.status, [
+                  "queued",
+                  "resuming",
+                  "waiting_for_browser",
+                ]),
+                sql`${agentRuns.updatedAt} < NOW() - INTERVAL '2 minutes'`,
+              ),
+              and(
+                inArray(agentRuns.status, [
+                  "waiting_for_user",
+                  "waiting_for_approval",
+                ]),
+                sql`NOT EXISTS (SELECT 1 FROM agent_interrupts i WHERE i.run_id = ${agentRuns.id} AND i.status IN ('pending','validating'))`,
+              ),
             ),
           )
           .returning({
@@ -144,6 +169,15 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
           });
 
         for (const run of rows) {
+          await tx
+            .update(toolExecutions)
+            .set({ status: "failed", completedAt: now })
+            .where(
+              and(
+                eq(toolExecutions.runId, run.id),
+                inArray(toolExecutions.status, ["pending", "running"]),
+              ),
+            );
           await tx
             .update(conversations)
             .set({
@@ -160,6 +194,19 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
 
         return rows;
       });
+
+      for (const run of abandonedRuns) {
+        await this.eventsService.appendEvent({
+          conversationId: run.conversationId,
+          runId: run.id,
+          eventType: "run.failed",
+          payload: {
+            reason: "error",
+            code: "RUN_TIMEOUT",
+            message: "The request timed out. Please retry.",
+          },
+        });
+      }
 
       const result: MaintenanceSweepResult = {
         workers,

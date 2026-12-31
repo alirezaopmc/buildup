@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 export const QUEUE_NAMES = {
-  AGENT_RUNS: "agent-runs",
+  AGENT_RUNS: "agent-runs-live",
+  MOCK_AGENT_RUNS: "agent-runs-mock",
   BROWSER_JOBS: "browser-jobs",
 } as const;
 
@@ -217,6 +218,7 @@ export const AgentRunJobPayloadSchema = z.object({
   conversationId: z.string().uuid(),
   userId: z.string().uuid(),
   graphThreadId: z.string().min(1),
+  mock: z.boolean().optional(),
   kind: z.enum(["start", "resume"]).default("start"),
   interruptId: z.string().uuid().optional(),
   resumeMeta: z.record(z.string(), z.unknown()).optional(),

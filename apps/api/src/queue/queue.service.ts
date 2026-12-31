@@ -23,6 +23,7 @@ export class QueueService implements OnModuleDestroy {
     const redisUrl = configService.redisUrl;
     this.publisher = new Redis(redisUrl, {
       maxRetriesPerRequest: 3,
+      commandTimeout: 2000,
       enableReadyCheck: true,
     });
     this.queueConnection = new Redis(redisUrl, {
@@ -37,7 +38,9 @@ export class QueueService implements OnModuleDestroy {
     });
 
     this.agentRunsQueue = new Queue<AgentRunJobPayload>(
-      QUEUE_NAMES.AGENT_RUNS,
+      configService.llmMode === "mock"
+        ? QUEUE_NAMES.MOCK_AGENT_RUNS
+        : QUEUE_NAMES.AGENT_RUNS,
       {
         connection: this.queueConnection,
         defaultJobOptions: {
@@ -57,6 +60,9 @@ export class QueueService implements OnModuleDestroy {
     payload: AgentRunJobPayload,
     jobId: string,
   ): Promise<void> {
+    if (Boolean(payload.mock) !== (this.configService.llmMode === "mock")) {
+      throw new Error("Run and queue model modes do not match");
+    }
     await this.agentRunsQueue.add(payload.kind, payload, { jobId });
   }
 

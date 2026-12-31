@@ -280,7 +280,7 @@ class MockAgentChatModel implements AgentChatModel {
     }
 
     return new AIMessage({
-      content: `Mock assistant response: ${prompt.trim()}`,
+      content: "Offline test completed.",
     });
   }
 }
@@ -440,6 +440,8 @@ export async function createChatModelForUser(
     apiKey,
     useResponsesApi: false,
     temperature: 0,
+    maxRetries: 0,
+    timeout: 90_000,
     configuration: { baseURL: safeBaseUrl },
   });
 

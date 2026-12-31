@@ -108,7 +108,7 @@ Names and descriptions only — never place real credentials or keys in document
 | `AGENT_LEASE_TTL_MS` | No | Run lease TTL in milliseconds (default: `30000`). |
 | `AGENT_CONCURRENCY` | No | Maximum concurrent BullMQ agent run jobs per worker (default: `4`). |
 | `MAX_TOOL_ITERATIONS` | No | Safety cap on reasoning/tool iterations per run (default: `40`). |
-| `LLM_MODE` | No | `auto` (per-user encrypted DB settings), `openai`, or `mock` (offline dev/CI). |
+| `LLM_MODE` | No | `auto` (per-user encrypted DB settings), `openai`, or `mock` (only with `NODE_ENV=test` on the API and worker, otherwise treated as `auto`). Live jobs use `agent-runs-live` and test doubles use `agent-runs-mock`. Drain old jobs before upgrading the API and worker together. |
 | `OPENAI_BASE_URL` / `OPENAI_API_KEY` / `OPENAI_MODEL` | Conditional | Optional fallback/default OpenAI-compatible settings (per-user keys are encrypted in DB). |
 | `ALLOW_PRIVATE_LLM_ENDPOINTS` | No | Must remain `false` in production; allows private/loopback LLM URLs only for local dev. |
 | `API_INTERNAL_URL` | Conditional | Base internal API URL including `/api` (for example `http://api:10076/api`). Required for run-scoped MCP tool loading and invocation. |
