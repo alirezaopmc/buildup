@@ -345,8 +345,8 @@ function parseMarkdownBlocks(source: string): MarkdownBlock[] {
   return blocks;
 }
 
-const INLINE_TOKEN_RE =
-  /(`[^`\n]+`)|(\[([^\]\n]+)\]\(([^)\s]+)\))|(\*\*\*([^*\n]+)\*\*\*)|(\*\*([^*\n]+)\*\*)|(__([^_\n]+)__)|(~~([^~\n]+)~~)|(\*([^*\n]+)\*)|(https?:\/\/[^\s<>)"]+)/g;
+const INLINE_TOKEN_SOURCE =
+  '(`[^`\\n]+`)|(\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\))|(\\*\\*\\*([^*\\n]+)\\*\\*\\*)|(\\*\\*([^*\\n]+)\\*\\*)|(__([^_\\n]+)__)|(~~([^~\\n]+)~~)|(\\*([^*\\n]+)\\*)|(https?:\\/\\/[^\\s<>)"]+)';
 
 function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
   if (depth > 4 || !text) {
@@ -356,9 +356,10 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
   let tokenIndex = 0;
-  INLINE_TOKEN_RE.lastIndex = 0;
+  // Local RegExp per call so recursive inline formatting cannot reset the caller's lastIndex.
+  const tokenRe = new RegExp(INLINE_TOKEN_SOURCE, "g");
 
-  let match = INLINE_TOKEN_RE.exec(text);
+  let match = tokenRe.exec(text);
   while (match !== null) {
     if (match.index > lastIndex) {
       nodes.push(text.slice(lastIndex, match.index));
@@ -461,7 +462,7 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
     }
 
     lastIndex = match.index + match[0].length;
-    match = INLINE_TOKEN_RE.exec(text);
+    match = tokenRe.exec(text);
   }
 
   if (lastIndex < text.length) {
