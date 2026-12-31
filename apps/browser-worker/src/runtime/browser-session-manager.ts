@@ -38,6 +38,8 @@ const SECRET_SUBMIT_NETWORKIDLE_MS = 2_500;
 const SECRET_SUBMIT_SETTLE_MS = 300;
 const HEX_KEY_REGEX = /^[0-9a-fA-F]{64}$/;
 const DEFAULT_PASSWORD_SELECTOR = 'input[type="password"]';
+const DEFAULT_USERNAME_SELECTOR =
+  'input[type="email"], input[autocomplete="username"], input[name*="user" i], input[name*="email" i], input[name*="login" i], input[id*="user" i], input[id*="email" i], input[type="text"], input[type="tel"]';
 const DEFAULT_OTP_SELECTOR =
   'input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input';
 
@@ -1068,9 +1070,11 @@ export class BrowserSessionManager {
             );
             const selector =
               spec?.selector ??
-              (spec?.type === "password"
+              (spec?.type === "password" || fieldName === "password"
                 ? DEFAULT_PASSWORD_SELECTOR
-                : DEFAULT_OTP_SELECTOR);
+                : fieldName === "username"
+                  ? DEFAULT_USERNAME_SELECTOR
+                  : DEFAULT_OTP_SELECTOR);
             await page
               .locator(selector)
               .first()

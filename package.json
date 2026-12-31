@@ -7,7 +7,7 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "bun run --filter @buildup/shared build && bun run --parallel --filter @buildup/web --filter @buildup/api dev",
+    "dev": "bun run --filter @buildup/shared build && bun run --parallel --filter @buildup/web --filter @buildup/api --filter @buildup/agent-worker --filter @buildup/browser-worker --filter @buildup/browser-gateway dev",
     "dev:web": "bun run --filter @buildup/shared build && bun run --filter @buildup/web dev",
     "dev:web:local": "bun run --filter @buildup/shared build && bun run --filter @buildup/web dev:local",
     "dev:api": "bun run --filter @buildup/shared build && bun run --filter @buildup/api dev",

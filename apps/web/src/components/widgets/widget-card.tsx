@@ -224,17 +224,31 @@ export function WidgetCard({
               </Button>
             ) : null}
             {onRemove ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onRemove}
-                disabled={busy}
-                aria-label={labels.remove}
-              >
-                <TrashIcon className="size-3.5" aria-hidden="true" />
-                <span>{labels.remove}</span>
-              </Button>
+              isKpi ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-xs"
+                  onClick={onRemove}
+                  disabled={busy}
+                  aria-label={labels.remove}
+                  title={labels.remove}
+                >
+                  <TrashIcon className="size-3.5" aria-hidden="true" />
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onRemove}
+                  disabled={busy}
+                  aria-label={labels.remove}
+                >
+                  <TrashIcon className="size-3.5" aria-hidden="true" />
+                  <span>{labels.remove}</span>
+                </Button>
+              )
             ) : null}
           </div>
         ) : null}

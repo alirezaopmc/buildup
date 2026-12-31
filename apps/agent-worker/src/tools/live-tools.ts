@@ -3,10 +3,14 @@ import {
   type BrowserActionType,
   type BrowserCommandResult,
   type BrowserSession,
+  CapabilityDefinitionSchema,
   type DashboardPage,
   LocaleSchema,
   LocalizedTextSchema,
+  SiteMapRouteSchema,
   SourceAuthTypeSchema,
+  SourceDocEntrySchema,
+  type SourceManifest,
   SourceStatusSchema,
   type SourceSummary,
   WidgetSpecSchema,
@@ -164,7 +168,21 @@ export function createLiveWorkerTools(
     title: z.string().min(1).max(160),
     subtitle: z.string().max(300).optional(),
     unit: WidgetUnitSchema.optional().default("NONE"),
-    data: z.record(z.string(), z.unknown()),
+    data: z
+      .record(z.string(), z.unknown())
+      .describe(
+        [
+          "Exact shape depends on widget type:",
+          "- kpi_card: { value: number, formattedValue?: string, comparisonLabel?: string }",
+          "- bar_chart: { xKey: string, series: [{ key: string, label: string }], rows: Array<Record<string, string|number|null>> }",
+          "- line_chart: { xKey: string, series: [{ key: string, label: string }], rows: Array<Record<string, string|number|null>>, variant?: 'line'|'area' }",
+          "- bar_list: { items: [{ id: string, label: string, value: number, sharePct?: number, subtitle?: string }] }",
+          "- donut_chart: { slices: [{ id: string, label: string, value: number }], centerLabel?: string }",
+          "- data_table: { columns: [{ key: string, label: string, kind: 'text'|'number'|'currency'|'date'|'badge' }], rows: Array<Record<string, string|number|null>>, totalRows?: number }",
+          "- timeline: { events: [{ id: string, timestamp: string, title: string, actor?: string, summary?: string, severity?: 'info'|'warning'|'error'|'success' }] }",
+          "- callout: { variant: 'info'|'success'|'warning'|'destructive', body: string }",
+        ].join("\n"),
+      ),
   });
 
   return [
@@ -483,17 +501,21 @@ export function createLiveWorkerTools(
     defineTool({
       id: "workspace.list_sources",
       name: "workspace.list_sources",
-      description: "List all registered data sources in Buildup.",
+      description:
+        "List all registered data sources for the current user in Buildup.",
       source: "internal",
       tier: "read",
       timeoutMs: 10_000,
       inputSchema: z.object({}),
       execute: async (_input, ctx) => {
-        const res = await fetch(`${apiInternalUrl}/internal/sources`, {
-          method: "GET",
-          headers: headers(false),
-          signal: ctx.signal,
-        });
+        const res = await fetch(
+          `${apiInternalUrl}/internal/sources?userId=${encodeURIComponent(ctx.userId)}`,
+          {
+            method: "GET",
+            headers: headers(false),
+            signal: ctx.signal,
+          },
+        );
         if (!res.ok) {
           throw new Error(
             `Failed to list sources: HTTP ${res.status} ${await readErrorText(res)}`,
@@ -501,6 +523,32 @@ export function createLiveWorkerTools(
         }
         const sources = (await res.json()) as SourceSummary[];
         return { sources, count: sources.length };
+      },
+    }),
+    defineTool({
+      id: "workspace.list_pages",
+      name: "workspace.list_pages",
+      description: "List all dashboard output pages owned by the current user.",
+      source: "internal",
+      tier: "read",
+      timeoutMs: 10_000,
+      inputSchema: z.object({}),
+      execute: async (_input, ctx) => {
+        const res = await fetch(
+          `${apiInternalUrl}/internal/pages?userId=${encodeURIComponent(ctx.userId)}`,
+          {
+            method: "GET",
+            headers: headers(false),
+            signal: ctx.signal,
+          },
+        );
+        if (!res.ok) {
+          throw new Error(
+            `Failed to list pages: HTTP ${res.status} ${await readErrorText(res)}`,
+          );
+        }
+        const pages = (await res.json()) as DashboardPage[];
+        return { pages, count: pages.length };
       },
     }),
     defineTool({
@@ -527,7 +575,10 @@ export function createLiveWorkerTools(
         const res = await fetch(`${apiInternalUrl}/internal/sources`, {
           method: "POST",
           headers: headers(true),
-          body: JSON.stringify(input),
+          body: JSON.stringify({
+            ...input,
+            userId: ctx.userId,
+          }),
           signal: ctx.signal,
         });
         if (!res.ok) {
@@ -537,6 +588,54 @@ export function createLiveWorkerTools(
         }
         const source = (await res.json()) as SourceSummary;
         return { source };
+      },
+    }),
+    defineTool({
+      id: "workspace.save_source_map",
+      name: "workspace.save_source_map",
+      description:
+        "Persist the discovered feature map (routes, navigation sections, query/filter parameters, read-only capabilities, and brief doc summaries) onto a registered source so future questions and the Source Inspector can reuse it.",
+      source: "internal",
+      tier: "read",
+      timeoutMs: 15_000,
+      inputSchema: z.object({
+        sourceId: z.string().min(1).max(64),
+        manifestVersion: z.string().trim().min(1).max(32).optional(),
+        routes: z.array(SiteMapRouteSchema).max(100).default([]),
+        capabilities: z.array(CapabilityDefinitionSchema).max(100).default([]),
+        docs: z.array(SourceDocEntrySchema).max(50).default([]),
+      }),
+      execute: async (input, ctx) => {
+        const res = await fetch(
+          `${apiInternalUrl}/internal/sources/${encodeURIComponent(input.sourceId)}/map`,
+          {
+            method: "PUT",
+            headers: headers(true),
+            body: JSON.stringify({
+              userId: ctx.userId,
+              ...(input.manifestVersion
+                ? { manifestVersion: input.manifestVersion }
+                : {}),
+              routes: input.routes,
+              capabilities: input.capabilities,
+              docs: input.docs,
+            }),
+            signal: ctx.signal,
+          },
+        );
+        if (!res.ok) {
+          throw new Error(
+            `Failed to save source map: HTTP ${res.status} ${await readErrorText(res)}`,
+          );
+        }
+        const manifest = (await res.json()) as SourceManifest;
+        return {
+          sourceId: manifest.sourceId,
+          manifestVersion: manifest.version,
+          routeCount: manifest.routes.length,
+          capabilityCount: manifest.capabilities.length,
+          docCount: manifest.docs.length,
+        };
       },
     }),
     defineTool({
@@ -556,8 +655,8 @@ export function createLiveWorkerTools(
       }),
       execute: async (input, ctx) => {
         const asOf = new Date().toISOString();
-        const validatedSpecs = input.widgets.map((widget, idx) =>
-          WidgetSpecSchema.parse({
+        const validatedSpecs = input.widgets.map((widget, idx) => {
+          const parsed = WidgetSpecSchema.safeParse({
             id: `draft-${idx}-${randomUUID().slice(0, 6)}`,
             type: widget.type,
             title: widget.title,
@@ -572,14 +671,24 @@ export function createLiveWorkerTools(
               asOf,
             },
             data: widget.data,
-          }),
-        );
+          });
+          if (!parsed.success) {
+            const issues = parsed.error.issues
+              .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+              .join("; ");
+            throw new Error(
+              `Invalid widget #${idx + 1} ("${widget.title}", type="${widget.type}"): ${issues}`,
+            );
+          }
+          return parsed.data;
+        });
 
         let slug = normalizeSlug(input.slug);
         let pageRes = await fetch(`${apiInternalUrl}/internal/pages`, {
           method: "POST",
           headers: headers(true),
           body: JSON.stringify({
+            userId: ctx.userId,
             sourceId: input.sourceId,
             title: input.title,
             slug,
@@ -593,6 +702,7 @@ export function createLiveWorkerTools(
             method: "POST",
             headers: headers(true),
             body: JSON.stringify({
+              userId: ctx.userId,
               sourceId: input.sourceId,
               title: input.title,
               slug,
@@ -622,6 +732,7 @@ export function createLiveWorkerTools(
               method: "POST",
               headers: headers(true),
               body: JSON.stringify({
+                userId: ctx.userId,
                 spec,
                 queryParams: { sourceId: input.sourceId },
                 position: i,

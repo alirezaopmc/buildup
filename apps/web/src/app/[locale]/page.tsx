@@ -1,5 +1,12 @@
-import { Badge } from "@manovaspace/ui";
-import { ChatBubbleLeftIcon, LockIcon, ScaleIcon } from "@manovaspace/ui/icons";
+import { Badge, persianizeDigits } from "@manovaspace/ui";
+import {
+  BoltIcon,
+  ChartBarIcon,
+  ChatBubbleLeftIcon,
+  GlobeAltIcon,
+  LockIcon,
+  ScaleIcon,
+} from "@manovaspace/ui/icons";
 import { useTranslations } from "next-intl";
 import { setRequestLocale } from "next-intl/server";
 import { use } from "react";
@@ -20,20 +27,24 @@ export default function HomePage({
 function HomeContent({ isRtl }: { isRtl: boolean }) {
   const t = useTranslations("home");
 
-  const previewItems = [
+  const workflowSteps = [
     {
-      key: "provider-a",
-      label: t("preview.providerALabel"),
-      description: t("preview.providerADesc"),
-      pct: 62,
-      valueLabel: t("preview.providerAValue"),
+      key: "connect",
+      icon: GlobeAltIcon,
+      title: t("workflow.step1Title"),
+      description: t("workflow.step1Desc"),
     },
     {
-      key: "provider-b",
-      label: t("preview.providerBLabel"),
-      description: t("preview.providerBDesc"),
-      pct: 38,
-      valueLabel: t("preview.providerBValue"),
+      key: "agent",
+      icon: BoltIcon,
+      title: t("workflow.step2Title"),
+      description: t("workflow.step2Desc"),
+    },
+    {
+      key: "dashboard",
+      icon: ChartBarIcon,
+      title: t("workflow.step3Title"),
+      description: t("workflow.step3Desc"),
     },
   ];
 
@@ -82,64 +93,41 @@ function HomeContent({ isRtl }: { isRtl: boolean }) {
 
         <div className="min-w-0 lg:col-span-5">
           <section className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card p-4 text-card-foreground shadow-sm sm:p-5">
-            <div className="flex flex-col gap-2 text-start">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Badge variant="outline">{t("preview.sampleBadge")}</Badge>
-                <Badge variant="warning">{t("preview.snapshotBadge")}</Badge>
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <h2 className="text-sm font-semibold leading-snug text-foreground sm:text-[15px]">
-                  {t("preview.title")}
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  {t("preview.subtitle")}
-                </p>
-              </div>
-            </div>
-
-            <ol
-              aria-label={t("preview.listLabel")}
-              className="flex flex-col gap-3"
-            >
-              {previewItems.map((item) => (
-                <li key={item.key} className="flex flex-col gap-1.5">
-                  <div className="flex items-baseline justify-between gap-3 text-sm">
-                    <div className="min-w-0 text-start">
-                      <div className="truncate text-foreground">
-                        {item.label}
-                      </div>
-                      <div className="truncate text-xs text-muted-foreground">
-                        {item.description}
-                      </div>
-                    </div>
-                    <span className="shrink-0 font-medium text-foreground tabular-nums">
-                      {item.valueLabel}
-                    </span>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      aria-hidden="true"
-                      className="h-full rounded-full bg-primary"
-                      style={{ inlineSize: `${item.pct}%` }}
-                    />
-                  </div>
-                </li>
-              ))}
-            </ol>
-
-            <div className="flex flex-col gap-1 border-t border-border/60 pt-3 text-start">
-              <div className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="text-muted-foreground">
-                  {t("preview.footerTotalLabel")}
-                </span>
-                <span className="font-semibold text-foreground tabular-nums">
-                  {t("preview.footerTotalValue")}
-                </span>
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                {t("preview.footerNote")}
+            <div className="flex flex-col gap-1 text-start">
+              <h2 className="text-sm font-semibold leading-snug text-foreground sm:text-[15px]">
+                {t("workflow.title")}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {t("workflow.subtitle")}
               </p>
             </div>
+
+            <ol className="flex flex-col gap-3">
+              {workflowSteps.map((step, index) => {
+                const Icon = step.icon;
+                return (
+                  <li
+                    key={step.key}
+                    className="flex items-start gap-3 rounded-xl border border-border/60 bg-muted/25 p-3 text-start"
+                  >
+                    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                      <Icon className="size-4" aria-hidden />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                        <span className="tabular-nums text-muted-foreground">
+                          {isRtl ? persianizeDigits(index + 1) : index + 1}.
+                        </span>
+                        <span>{step.title}</span>
+                      </div>
+                      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                        {step.description}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
           </section>
         </div>
       </section>

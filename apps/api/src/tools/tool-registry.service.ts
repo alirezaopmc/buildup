@@ -1,13 +1,10 @@
 import {
   type AuthUser,
-  redactRecord,
   type ToolActionTier,
   type ToolSource,
 } from "@buildup/shared";
 import { Injectable } from "@nestjs/common";
 import { z } from "zod";
-
-import { SourcesService } from "../sources/sources.service.js";
 
 export interface ToolExecutionContext {
   userId: string;
@@ -34,17 +31,11 @@ const CalculateInputSchema = z.object({
   b: z.number().finite(),
 });
 
-const FrytoQueryInputSchema = z.object({
-  sourceId: z.string().min(1).default("fryto"),
-  capabilityId: z.string().min(1),
-  params: z.record(z.string(), z.unknown()).default({}),
-});
-
 @Injectable()
 export class ToolRegistryService {
   private readonly tools = new Map<string, ToolDefinition>();
 
-  constructor(private readonly sourcesService: SourcesService) {
+  constructor() {
     this.registerBuiltinTools();
   }
 
@@ -85,26 +76,6 @@ export class ToolRegistryService {
                 ? input.a * input.b
                 : input.a / input.b;
         return { op: input.op, a: input.a, b: input.b, result: value };
-      },
-    });
-
-    this.register({
-      id: "workspace.fryto_query",
-      name: "workspace.fryto_query",
-      description:
-        "Run a registered read-only Domain Pack capability against a connected source such as Fryto.",
-      source: "internal",
-      tier: "read",
-      timeoutMs: 10_000,
-      inputSchema: FrytoQueryInputSchema,
-      execute: async (input, ctx) => {
-        const { response } = this.sourcesService.queryCapability(
-          input.sourceId,
-          input.capabilityId,
-          input.params,
-          ctx.userId,
-        );
-        return redactRecord(response as unknown as Record<string, unknown>);
       },
     });
   }

@@ -9,6 +9,7 @@ import type {
   ConnectMcpServerRequest,
   Conversation,
   CreateConversationRequest,
+  CreateDynamicSourceRequest,
   CreateMcpServerRequest,
   CreatePageRequest,
   DashboardPage,
@@ -24,10 +25,13 @@ import type {
   SaveUserLlmSettingsRequest,
   SecretInterruptResponseRequest,
   SecretInterruptResponseResult,
+  SourceCheckResponse,
   SourceManifest,
   SourceSummary,
   StartRunRequest,
   StartRunResponse,
+  UpdatePageRequest,
+  UpdateSourceRequest,
   UpdateWidgetRequest,
   UserLlmSettings,
 } from "@buildup/shared";
@@ -163,6 +167,43 @@ export function getSource(sourceId: string): Promise<SourceSummary> {
   });
 }
 
+export function createSource(
+  body: CreateDynamicSourceRequest,
+): Promise<SourceSummary> {
+  return apiFetch<SourceSummary>("/sources", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function updateSource(
+  sourceId: string,
+  body: UpdateSourceRequest,
+): Promise<SourceSummary> {
+  return apiFetch<SourceSummary>(`/sources/${encodeURIComponent(sourceId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+}
+
+export function deleteSource(sourceId: string): Promise<{ deleted: true }> {
+  return apiFetch<{ deleted: true }>(
+    `/sources/${encodeURIComponent(sourceId)}`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
+export function checkSource(sourceId: string): Promise<SourceCheckResponse> {
+  return apiFetch<SourceCheckResponse>(
+    `/sources/${encodeURIComponent(sourceId)}/check`,
+    {
+      method: "POST",
+    },
+  );
+}
+
 export function getSourceManifest(sourceId: string): Promise<SourceManifest> {
   return apiFetch<SourceManifest>(
     `/sources/${encodeURIComponent(sourceId)}/manifest`,
@@ -208,6 +249,16 @@ export function listPages(sourceId?: string): Promise<DashboardPage[]> {
 export function createPage(body: CreatePageRequest): Promise<DashboardPage> {
   return apiFetch<DashboardPage>("/pages", {
     method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function updatePage(
+  pageId: string,
+  body: UpdatePageRequest,
+): Promise<DashboardPage> {
+  return apiFetch<DashboardPage>(`/pages/${encodeURIComponent(pageId)}`, {
+    method: "PATCH",
     body: JSON.stringify(body),
   });
 }
@@ -472,11 +523,16 @@ export const apiClient = {
   getMe,
   listSources,
   getSource,
+  createSource,
+  updateSource,
+  deleteSource,
+  checkSource,
   getSourceManifest,
   getSourceDoc,
   queryCapability,
   listPages,
   createPage,
+  updatePage,
   getPage,
   deletePage,
   pinWidget,

@@ -2,7 +2,9 @@ import type {
   InterruptInputSchemaSpec,
   McpDiscoveredTool,
   MessageContentPart,
+  SourceManifestData,
   StartRunOptions,
+  WidgetSpec,
 } from "@buildup/shared";
 import { sql } from "drizzle-orm";
 import {
@@ -566,6 +568,150 @@ export const toolPermissions = pgTable(
   ],
 );
 
+// --- Phase 7: User-Owned Dynamic Sources & Dashboards ---
+
+export const sources = pgTable(
+  "sources",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    slug: varchar("slug", { length: 64 }).notNull(),
+    packId: varchar("pack_id", { length: 64 }).notNull().default("web-dynamic"),
+    nameFa: varchar("name_fa", { length: 160 }).notNull(),
+    nameEn: varchar("name_en", { length: 160 }).notNull(),
+    baseUrl: text("base_url").notNull(),
+    authType: varchar("auth_type", { length: 32 })
+      .notNull()
+      .default("user_pass"),
+    status: varchar("status", { length: 32 }).notNull().default("configured"),
+    readOnly: boolean("read_only").notNull().default(true),
+    manifestVersion: varchar("manifest_version", { length: 32 })
+      .notNull()
+      .default("1.0.0"),
+    capabilityCount: integer("capability_count").notNull().default(0),
+    routeCount: integer("route_count").notNull().default(0),
+    manifestData: jsonb("manifest_json").$type<SourceManifestData | null>(),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+    lastCheckLatencyMs: integer("last_check_latency_ms"),
+    lastCheckStatusCode: integer("last_check_status_code"),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("sources_user_slug_idx").on(table.userId, table.slug),
+    index("sources_user_created_idx").on(table.userId, table.createdAt),
+  ],
+);
+
+export const sourceCredentials = pgTable("source_credentials", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  sourceId: uuid("source_id")
+    .notNull()
+    .unique()
+    .references(() => sources.id, { onDelete: "cascade" }),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  encryptedUsername: text("encrypted_username").notNull(),
+  encryptedPassword: text("encrypted_password").notNull(),
+  usernameHint: varchar("username_hint", { length: 64 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const dashboardPages = pgTable(
+  "dashboard_pages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    sourceId: uuid("source_id").references(() => sources.id, {
+      onDelete: "set null",
+    }),
+    slug: varchar("slug", { length: 80 }).notNull(),
+    title: varchar("title", { length: 120 }).notNull(),
+    layoutOrder: integer("layout_order").notNull().default(0),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("dashboard_pages_user_slug_idx").on(table.userId, table.slug),
+    index("dashboard_pages_user_order_idx").on(table.userId, table.layoutOrder),
+  ],
+);
+
+export const dashboardWidgets = pgTable(
+  "dashboard_widgets",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    pageId: uuid("page_id")
+      .notNull()
+      .references(() => dashboardPages.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+    spec: jsonb("spec").$type<WidgetSpec>().notNull(),
+    queryParams: jsonb("query_params")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("dashboard_widgets_page_pos_idx").on(table.pageId, table.position),
+  ],
+);
+
+export const readAuditLogs = pgTable(
+  "read_audit_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    sourceId: uuid("source_id").references(() => sources.id, {
+      onDelete: "set null",
+    }),
+    capabilityId: varchar("capability_id", { length: 128 }).notNull(),
+    params: jsonb("params")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    dataMode: varchar("data_mode", { length: 24 }).notNull(),
+    durationMs: integer("duration_ms").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("read_audit_logs_user_created_idx").on(table.userId, table.createdAt),
+    index("read_audit_logs_source_created_idx").on(
+      table.sourceId,
+      table.createdAt,
+    ),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type RefreshTokenRow = typeof refreshTokens.$inferSelect;
@@ -587,3 +733,8 @@ export type McpServerRow = typeof mcpServers.$inferSelect;
 export type McpConnectionRow = typeof mcpConnections.$inferSelect;
 export type McpCredentialRow = typeof mcpCredentials.$inferSelect;
 export type ToolPermissionRow = typeof toolPermissions.$inferSelect;
+export type SourceRow = typeof sources.$inferSelect;
+export type SourceCredentialRow = typeof sourceCredentials.$inferSelect;
+export type DashboardPageRow = typeof dashboardPages.$inferSelect;
+export type DashboardWidgetRow = typeof dashboardWidgets.$inferSelect;
+export type ReadAuditLogRow = typeof readAuditLogs.$inferSelect;

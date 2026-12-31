@@ -186,7 +186,14 @@ export class ConversationsService {
     if (this.configService.llmMode !== "mock") {
       const configured =
         await this.llmSettingsService.hasConfiguredSettings(userId);
-      if (!configured) {
+      const hasServerFallback =
+        this.configService.llmMode === "auto" &&
+        Boolean(
+          this.configService.openaiBaseUrl?.trim() &&
+            this.configService.openaiApiKey?.trim() &&
+            this.configService.openaiModel?.trim(),
+        );
+      if (!configured && !hasServerFallback) {
         throw new UnprocessableEntityException({
           code: "LLM_CONFIG_REQUIRED",
           message:
@@ -214,6 +221,29 @@ export class ConversationsService {
           throw new NotFoundException("Conversation not found");
         }
 
+        let resolvedOptions = dto.options ?? null;
+        if (!resolvedOptions?.sourceId) {
+          const previousRuns = await tx
+            .select({ options: agentRuns.options })
+            .from(agentRuns)
+            .where(eq(agentRuns.conversationId, conversationId))
+            .orderBy(desc(agentRuns.createdAt))
+            .limit(10);
+          const inheritedSourceId = previousRuns
+            .map((item) =>
+              typeof item.options?.sourceId === "string"
+                ? item.options.sourceId.trim()
+                : "",
+            )
+            .find((value) => value.length > 0);
+          if (inheritedSourceId) {
+            resolvedOptions = {
+              ...(resolvedOptions ?? {}),
+              sourceId: inheritedSourceId,
+            };
+          }
+        }
+
         const [run] = await tx
           .insert(agentRuns)
           .values({
@@ -221,7 +251,7 @@ export class ConversationsService {
             userId,
             graphThreadId,
             status: "queued",
-            options: dto.options ?? null,
+            options: resolvedOptions,
           })
           .returning();
 

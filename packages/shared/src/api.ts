@@ -1,10 +1,13 @@
 import { z } from "zod";
 
 import {
+  CapabilityDefinitionSchema,
   DataModeSchema,
   LocaleSchema,
   LocalizedTextSchema,
+  SiteMapRouteSchema,
   SourceAuthTypeSchema,
+  SourceDocEntrySchema,
   SourceStatusSchema,
 } from "./domain-pack.js";
 import { WidgetSpecSchema } from "./widget-spec.js";
@@ -125,8 +128,21 @@ export const SourceSummarySchema = z.object({
   capabilityCount: z.number().int().min(0),
   routeCount: z.number().int().min(0),
   lastSyncedAt: z.string().nullable(),
+  lastCheckLatencyMs: z.number().int().min(0).nullable().optional(),
+  lastCheckStatusCode: z.number().int().min(100).max(599).nullable().optional(),
+  lastError: z.string().nullable().optional(),
+  hasCredentials: z.boolean().optional(),
+  credentialUsernameHint: z.string().nullable().optional(),
 });
 export type SourceSummary = z.infer<typeof SourceSummarySchema>;
+
+export const SourceCredentialsInputSchema = z.object({
+  username: z.string().trim().min(1).max(320),
+  password: z.string().min(1).max(1024),
+});
+export type SourceCredentialsInput = z.infer<
+  typeof SourceCredentialsInputSchema
+>;
 
 export const CreateDynamicSourceRequestSchema = z.object({
   id: z
@@ -138,12 +154,47 @@ export const CreateDynamicSourceRequestSchema = z.object({
   name: LocalizedTextSchema,
   baseUrl: z.string().url().max(2048),
   authType: SourceAuthTypeSchema.default("user_pass"),
-  status: SourceStatusSchema.default("live"),
+  status: SourceStatusSchema.default("configured"),
   packId: z.string().trim().min(1).max(64).default("web-dynamic"),
+  credentials: SourceCredentialsInputSchema.optional(),
 });
 export type CreateDynamicSourceRequest = z.infer<
   typeof CreateDynamicSourceRequestSchema
 >;
+
+export const UpdateSourceRequestSchema = z.object({
+  name: LocalizedTextSchema.optional(),
+  baseUrl: z.string().url().max(2048).optional(),
+  authType: SourceAuthTypeSchema.optional(),
+  status: SourceStatusSchema.optional(),
+  credentials: SourceCredentialsInputSchema.nullable().optional(),
+});
+export type UpdateSourceRequest = z.infer<typeof UpdateSourceRequestSchema>;
+
+export const SourceManifestDataSchema = z.object({
+  routes: z.array(SiteMapRouteSchema).default([]),
+  capabilities: z.array(CapabilityDefinitionSchema).default([]),
+  docs: z.array(SourceDocEntrySchema).default([]),
+});
+export type SourceManifestData = z.infer<typeof SourceManifestDataSchema>;
+
+export const SaveSourceMapRequestSchema = z.object({
+  manifestVersion: z.string().trim().min(1).max(32).optional(),
+  routes: z.array(SiteMapRouteSchema).max(100).default([]),
+  capabilities: z.array(CapabilityDefinitionSchema).max(100).default([]),
+  docs: z.array(SourceDocEntrySchema).max(50).default([]),
+});
+export type SaveSourceMapRequest = z.infer<typeof SaveSourceMapRequestSchema>;
+
+export const SourceCheckResponseSchema = z.object({
+  source: SourceSummarySchema,
+  reachable: z.boolean(),
+  statusCode: z.number().int().min(100).max(599).nullable(),
+  latencyMs: z.number().int().min(0),
+  error: z.string().nullable(),
+  checkedAt: z.string().min(1),
+});
+export type SourceCheckResponse = z.infer<typeof SourceCheckResponseSchema>;
 
 export const CapabilityQueryRequestSchema = z.object({
   params: z.record(z.string(), z.unknown()).default({}),
@@ -230,7 +281,7 @@ export type DashboardWidgetRecord = z.infer<typeof DashboardWidgetRecordSchema>;
 
 export const DashboardPageSchema = z.object({
   id: z.string().min(1),
-  sourceId: z.string().min(1),
+  sourceId: z.string().min(1).nullable(),
   slug: z.string().min(1),
   title: z.string().min(1),
   layoutOrder: z.number().int().min(0),
@@ -240,15 +291,23 @@ export const DashboardPageSchema = z.object({
 export type DashboardPage = z.infer<typeof DashboardPageSchema>;
 
 export const CreatePageRequestSchema = z.object({
-  sourceId: z.string().min(1),
+  sourceId: z.string().min(1).nullable().optional(),
   title: z.string().min(1).max(120),
   slug: z
     .string()
     .min(1)
     .max(80)
     .regex(/^[a-z0-9-]+$/),
+  isDefault: z.boolean().optional(),
 });
 export type CreatePageRequest = z.infer<typeof CreatePageRequestSchema>;
+
+export const UpdatePageRequestSchema = z.object({
+  title: z.string().min(1).max(120).optional(),
+  isDefault: z.boolean().optional(),
+  sourceId: z.string().min(1).nullable().optional(),
+});
+export type UpdatePageRequest = z.infer<typeof UpdatePageRequestSchema>;
 
 export const PinWidgetRequestSchema = z.object({
   spec: WidgetSpecSchema,

@@ -5,6 +5,7 @@ export {
 } from "./widget-card";
 export { BarChartView, DonutChartView, LineChartView } from "./widget-charts";
 export {
+  getLastOddHalfWidthWidgetId,
   WidgetGrid,
   type WidgetGridProps,
   WidgetRenderer,

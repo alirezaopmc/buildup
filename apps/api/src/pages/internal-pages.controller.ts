@@ -13,13 +13,25 @@ import {
   HttpStatus,
   Param,
   Post,
+  Query,
   UseGuards,
 } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import { z } from "zod";
 
 import { Public } from "../auth/decorators/public.decorator.js";
 import { InternalWorkerGuard } from "../common/guards/internal-worker.guard.js";
 import { PagesService } from "./pages.service.js";
+
+const UuidSchema = z.string().uuid();
+
+const InternalCreatePageSchema = CreatePageRequestSchema.extend({
+  userId: z.string().uuid(),
+});
+
+const InternalPinWidgetSchema = PinWidgetRequestSchema.extend({
+  userId: z.string().uuid(),
+});
 
 @ApiTags("Internal")
 @Public()
@@ -30,8 +42,14 @@ export class InternalPagesController {
 
   @Get()
   @ApiOperation({ summary: "List dashboard output pages for internal workers" })
-  listPages(): DashboardPage[] {
-    return this.pagesService.listPages();
+  listPages(@Query("userId") userId?: string): Promise<DashboardPage[]> {
+    const parsed = UuidSchema.safeParse(userId);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        "Valid query parameter 'userId' is required",
+      );
+    }
+    return this.pagesService.listPages(parsed.data);
   }
 
   @Post()
@@ -39,15 +57,16 @@ export class InternalPagesController {
   @ApiOperation({
     summary: "Create a dashboard output page from an internal worker",
   })
-  createPage(@Body() body: unknown): DashboardPage {
-    const parsed = CreatePageRequestSchema.safeParse(body);
+  createPage(@Body() body: unknown): Promise<DashboardPage> {
+    const parsed = InternalCreatePageSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException({
         message: "Invalid create page payload",
         issues: parsed.error.issues,
       });
     }
-    return this.pagesService.createPage(parsed.data);
+    const { userId, ...input } = parsed.data;
+    return this.pagesService.createPage(userId, input);
   }
 
   @Post(":id/widgets")
@@ -59,14 +78,15 @@ export class InternalPagesController {
   pinWidget(
     @Param("id") id: string,
     @Body() body: unknown,
-  ): DashboardWidgetRecord {
-    const parsed = PinWidgetRequestSchema.safeParse(body);
+  ): Promise<DashboardWidgetRecord> {
+    const parsed = InternalPinWidgetSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException({
         message: "Invalid widget payload",
         issues: parsed.error.issues,
       });
     }
-    return this.pagesService.pinWidget(id, parsed.data);
+    const { userId, ...input } = parsed.data;
+    return this.pagesService.pinWidget(userId, id, input);
   }
 }

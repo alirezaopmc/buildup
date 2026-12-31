@@ -1,5 +1,7 @@
 import {
   CreateDynamicSourceRequestSchema,
+  SaveSourceMapRequestSchema,
+  type SourceManifest,
   type SourceSummary,
 } from "@buildup/shared";
 import {
@@ -9,14 +11,40 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
+  Put,
+  Query,
   UseGuards,
 } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import { z } from "zod";
 
 import { Public } from "../auth/decorators/public.decorator.js";
 import { InternalWorkerGuard } from "../common/guards/internal-worker.guard.js";
-import { SourcesService } from "./sources.service.js";
+import {
+  type DeliverSourceCredentialsResponse,
+  SourcesService,
+} from "./sources.service.js";
+
+const InternalCreateSourceSchema = CreateDynamicSourceRequestSchema.extend({
+  userId: z.string().uuid(),
+});
+
+const InternalDeliverCredentialsSchema = z.object({
+  userId: z.string().uuid(),
+  browserSessionId: z.string().min(1),
+  usernameSelector: z.string().min(1).max(500).optional(),
+  passwordSelector: z.string().min(1).max(500).optional(),
+  submitSelector: z.string().min(1).max(500).optional(),
+  submit: z.boolean().optional(),
+});
+
+const InternalSaveSourceMapSchema = SaveSourceMapRequestSchema.extend({
+  userId: z.string().uuid(),
+});
+
+const UuidSchema = z.string().uuid();
 
 @ApiTags("Internal")
 @Public()
@@ -27,8 +55,14 @@ export class InternalSourcesController {
 
   @Get()
   @ApiOperation({ summary: "List registered sources for internal workers" })
-  listSources(): SourceSummary[] {
-    return this.sourcesService.listSources();
+  listSources(@Query("userId") userId?: string): Promise<SourceSummary[]> {
+    const parsed = UuidSchema.safeParse(userId);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        "Valid query parameter 'userId' is required",
+      );
+    }
+    return this.sourcesService.listSources(parsed.data);
   }
 
   @Post()
@@ -37,13 +71,56 @@ export class InternalSourcesController {
     summary: "Register or update a dynamic source from an internal worker",
   })
   async registerSource(@Body() body: unknown): Promise<SourceSummary> {
-    const parsed = CreateDynamicSourceRequestSchema.safeParse(body);
+    const parsed = InternalCreateSourceSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException({
         message: "Invalid dynamic source payload",
         issues: parsed.error.issues,
       });
     }
-    return this.sourcesService.registerSource(parsed.data);
+    const { userId, ...input } = parsed.data;
+    return this.sourcesService.registerSource(userId, input);
+  }
+
+  @Put(":id/map")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Persist discovered routes, query filters, capabilities, and docs for a dynamic source",
+  })
+  async saveSourceMap(
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<SourceManifest> {
+    const parsed = InternalSaveSourceMapSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid source map payload",
+        issues: parsed.error.issues,
+      });
+    }
+    const { userId, ...input } = parsed.data;
+    return this.sourcesService.saveSourceMap(userId, id, input);
+  }
+
+  @Post(":id/deliver-credentials")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Decrypt saved source credentials inside API and deliver directly to browser worker without exposing them to LLM or agent worker",
+  })
+  async deliverCredentials(
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<DeliverSourceCredentialsResponse> {
+    const parsed = InternalDeliverCredentialsSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid deliver-credentials payload",
+        issues: parsed.error.issues,
+      });
+    }
+    const { userId, ...params } = parsed.data;
+    return this.sourcesService.deliverSavedCredentials(userId, id, params);
   }
 }

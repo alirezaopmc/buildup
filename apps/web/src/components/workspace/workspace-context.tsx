@@ -2,14 +2,17 @@
 
 import type {
   AuthUser,
+  Conversation,
+  CreateDynamicSourceRequest,
   DashboardPage,
-  Locale,
+  SourceCheckResponse,
   SourceManifest,
   SourceSummary,
+  UpdateSourceRequest,
   WidgetSpec,
 } from "@buildup/shared";
 import { toast } from "@manovaspace/ui";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import {
   createContext,
   type ReactNode,
@@ -17,12 +20,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { ApiError, apiClient } from "@/lib/api-client";
-import { localizeDashboardPage } from "@/lib/localize-widget";
+import { safeDecodePathSegment } from "@/lib/source-prompts";
 
 export interface WorkspaceContextValue {
   user: AuthUser | null;
@@ -30,17 +34,40 @@ export interface WorkspaceContextValue {
   activeSource: SourceSummary | null;
   activeManifest: SourceManifest | null;
   pages: DashboardPage[];
+  conversations: Conversation[];
+  conversationsLoading: boolean;
   loading: boolean;
   error: string | null;
   createPageOpen: boolean;
+  addSourceOpen: boolean;
+  llmSettingsOpen: boolean;
   inspectorOpen: boolean;
   activePage: DashboardPage | null;
-  openAssistant: (prompt?: string) => void;
+  setActiveSourceId: (sourceId: string | null) => void;
   setCreatePageOpen: (open: boolean) => void;
+  setAddSourceOpen: (open: boolean) => void;
+  setLlmSettingsOpen: (open: boolean) => void;
   setInspectorOpen: (open: boolean) => void;
+  openAgentWithPrompt: (prompt?: string) => void;
+  openAgentForSource: (source: SourceSummary) => void;
   refreshWorkspace: () => Promise<void>;
-  refreshSource: (sourceId: string) => Promise<SourceSummary | null>;
-  createCustomPage: (title: string) => Promise<DashboardPage | null>;
+  refreshConversations: () => Promise<void>;
+  addSource: (
+    input: CreateDynamicSourceRequest,
+    options?: { suppressErrorToast?: boolean },
+  ) => Promise<{ source: SourceSummary | null; error: string | null }>;
+  updateSource: (
+    sourceId: string,
+    input: UpdateSourceRequest,
+  ) => Promise<{ source: SourceSummary | null; error: string | null }>;
+  removeSource: (sourceId: string) => Promise<boolean>;
+  checkSourceConnection: (
+    sourceId: string,
+  ) => Promise<SourceCheckResponse | null>;
+  createCustomPage: (
+    title: string,
+    sourceId?: string | null,
+  ) => Promise<DashboardPage | null>;
   removeCustomPage: (pageId: string) => Promise<boolean>;
   pinWidgetToPage: (
     pageId: string,
@@ -68,24 +95,33 @@ function buildPageSlug(title: string): string {
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const locale = useLocale() as Locale;
   const router = useRouter();
   const pathname = usePathname();
   const tPages = useTranslations("pages");
+  const tSources = useTranslations("sources");
   const tCommon = useTranslations("common");
-  const tCopilot = useTranslations("copilot");
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [sources, setSources] = useState<SourceSummary[]>([]);
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [activeManifest, setActiveManifest] = useState<SourceManifest | null>(
     null,
   );
   const [pages, setPages] = useState<DashboardPage[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [createPageOpen, setCreatePageOpen] = useState(false);
+  const [addSourceOpen, setAddSourceOpen] = useState(false);
+  const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+
+  const selectedSourceIdRef = useRef<string | null>(selectedSourceId);
+  useEffect(() => {
+    selectedSourceIdRef.current = selectedSourceId;
+  }, [selectedSourceId]);
 
   const refreshWorkspace = useCallback(async () => {
     setError(null);
@@ -93,23 +129,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const me = await apiClient.getMe();
       setUser(me);
 
-      const [sourceList, pageList] = await Promise.all([
+      const [sourceList, pageList, convList] = await Promise.all([
         apiClient.listSources(),
         apiClient.listPages(),
+        apiClient.listConversations().catch(() => [] as Conversation[]),
       ]);
 
       setSources(sourceList);
       setPages(pageList);
+      setConversations(convList);
 
-      const primarySource = sourceList[0] ?? null;
-      if (primarySource) {
-        try {
-          const manifest = await apiClient.getSourceManifest(primarySource.id);
-          setActiveManifest(manifest);
-        } catch {
-          setActiveManifest(null);
+      const currentId = selectedSourceIdRef.current;
+      const resolvedSource =
+        (currentId ? sourceList.find((s) => s.id === currentId) : undefined) ??
+        sourceList[0] ??
+        null;
+
+      if (resolvedSource) {
+        if (currentId !== resolvedSource.id) {
+          setSelectedSourceId(resolvedSource.id);
         }
       } else {
+        setSelectedSourceId(null);
         setActiveManifest(null);
       }
       setLoading(false);
@@ -128,58 +169,181 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     void refreshWorkspace();
   }, [refreshWorkspace]);
 
-  const localizedPages = useMemo(
-    () => pages.map((page) => localizeDashboardPage(page, locale)),
-    [locale, pages],
-  );
+  const activeSource = useMemo(() => {
+    if (selectedSourceId) {
+      const match = sources.find((item) => item.id === selectedSourceId);
+      if (match) return match;
+    }
+    return sources[0] ?? null;
+  }, [selectedSourceId, sources]);
 
-  const activeSource = useMemo(() => sources[0] ?? null, [sources]);
+  const activeSourceId = activeSource?.id ?? null;
+
+  useEffect(() => {
+    if (!activeSourceId) {
+      setActiveManifest(null);
+      return;
+    }
+    let cancelled = false;
+    apiClient
+      .getSourceManifest(activeSourceId)
+      .then((manifest) => {
+        if (!cancelled) setActiveManifest(manifest);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveManifest(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSourceId]);
 
   const activePage = useMemo(() => {
-    if (localizedPages.length === 0) return null;
+    if (pages.length === 0) return null;
     const match = pathname.match(/^\/workspace\/pages\/([^/]+)/);
     if (match?.[1]) {
-      const slug = decodeURIComponent(match[1]);
-      return localizedPages.find((page) => page.slug === slug) ?? null;
+      const slug = safeDecodePathSegment(match[1]);
+      return pages.find((page) => page.slug === slug) ?? null;
     }
-    return (
-      localizedPages.find((page) => page.isDefault) ?? localizedPages[0] ?? null
-    );
-  }, [localizedPages, pathname]);
+    return pages.find((page) => page.isDefault) ?? pages[0] ?? null;
+  }, [pages, pathname]);
 
-  const openAssistant = useCallback(
+  const refreshConversations = useCallback(async () => {
+    setConversationsLoading(true);
+    try {
+      const list = await apiClient.listConversations();
+      setConversations(list);
+    } catch {
+      // Keep existing conversation list on transient errors.
+    } finally {
+      setConversationsLoading(false);
+    }
+  }, []);
+
+  const openAgentWithPrompt = useCallback(
     (prompt?: string) => {
       const trimmed = prompt?.trim();
+      if (trimmed) {
+        router.push(`/workspace/agent?prompt=${encodeURIComponent(trimmed)}`);
+      } else {
+        router.push("/workspace/agent");
+      }
+    },
+    [router],
+  );
+
+  const openAgentForSource = useCallback(
+    (source: SourceSummary) => {
+      setSelectedSourceId(source.id);
       router.push(
-        trimmed
-          ? `/workspace/agent?prompt=${encodeURIComponent(trimmed)}`
-          : "/workspace/agent",
+        `/workspace/agent?sourceId=${encodeURIComponent(source.id)}&autoStart=1`,
       );
     },
     [router],
   );
 
-  const refreshSource = useCallback(async (sourceId: string) => {
-    try {
-      const updated = await apiClient.getSource(sourceId);
-      setSources((prev) =>
-        prev.map((item) => (item.id === sourceId ? updated : item)),
-      );
-      return updated;
-    } catch {
-      return null;
-    }
-  }, []);
+  const addSource = useCallback(
+    async (
+      input: CreateDynamicSourceRequest,
+      options?: { suppressErrorToast?: boolean },
+    ): Promise<{ source: SourceSummary | null; error: string | null }> => {
+      try {
+        const created = await apiClient.createSource(input);
+        setSources((prev) => {
+          const exists = prev.some((item) => item.id === created.id);
+          return exists
+            ? prev.map((item) => (item.id === created.id ? created : item))
+            : [...prev, created];
+        });
+        setSelectedSourceId(created.id);
+        toast({ title: tSources("addedToast") });
+        return { source: created, error: null };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : tCommon("error");
+        if (!options?.suppressErrorToast) {
+          toast({
+            variant: "destructive",
+            title: message,
+          });
+        }
+        return { source: null, error: message };
+      }
+    },
+    [tCommon, tSources],
+  );
+
+  const updateSource = useCallback(
+    async (
+      sourceId: string,
+      input: UpdateSourceRequest,
+    ): Promise<{ source: SourceSummary | null; error: string | null }> => {
+      try {
+        const updated = await apiClient.updateSource(sourceId, input);
+        setSources((prev) =>
+          prev.map((item) => (item.id === updated.id ? updated : item)),
+        );
+        return { source: updated, error: null };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : tCommon("error");
+        return { source: null, error: message };
+      }
+    },
+    [tCommon],
+  );
+
+  const removeSource = useCallback(
+    async (sourceId: string): Promise<boolean> => {
+      try {
+        await apiClient.deleteSource(sourceId);
+        setSources((prev) => {
+          const next = prev.filter((item) => item.id !== sourceId);
+          setSelectedSourceId((curr) =>
+            curr === sourceId ? (next[0]?.id ?? null) : curr,
+          );
+          return next;
+        });
+        toast({ title: tSources("deletedToast") });
+        return true;
+      } catch (err) {
+        toast({
+          variant: "destructive",
+          title: err instanceof Error ? err.message : tCommon("error"),
+        });
+        return false;
+      }
+    },
+    [tCommon, tSources],
+  );
+
+  const checkSourceConnection = useCallback(
+    async (sourceId: string): Promise<SourceCheckResponse | null> => {
+      try {
+        const result = await apiClient.checkSource(sourceId);
+        setSources((prev) =>
+          prev.map((item) =>
+            item.id === result.source.id ? result.source : item,
+          ),
+        );
+        return result;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
 
   const createCustomPage = useCallback(
-    async (title: string): Promise<DashboardPage | null> => {
-      const sourceId = activeSource?.id ?? "fryto-prod";
+    async (
+      title: string,
+      sourceId?: string | null,
+    ): Promise<DashboardPage | null> => {
       const trimmed = title.trim();
       if (!trimmed) return null;
 
       try {
         const created = await apiClient.createPage({
-          sourceId,
+          sourceId:
+            sourceId !== undefined ? sourceId : (activeSource?.id ?? null),
           title: trimmed,
           slug: buildPageSlug(trimmed),
         });
@@ -233,7 +397,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
               : page,
           ),
         );
-        toast({ title: tCopilot("pinned") });
         return true;
       } catch (err) {
         toast({
@@ -243,7 +406,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [tCommon, tCopilot],
+    [tCommon],
   );
 
   const removeWidgetFromPage = useCallback(
@@ -288,17 +451,29 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       sources,
       activeSource,
       activeManifest,
-      pages: localizedPages,
+      pages,
+      conversations,
+      conversationsLoading,
       loading,
       error,
       createPageOpen,
+      addSourceOpen,
+      llmSettingsOpen,
       inspectorOpen,
       activePage,
-      openAssistant,
+      setActiveSourceId: setSelectedSourceId,
       setCreatePageOpen,
+      setAddSourceOpen,
+      setLlmSettingsOpen,
       setInspectorOpen,
+      openAgentWithPrompt,
+      openAgentForSource,
       refreshWorkspace,
-      refreshSource,
+      refreshConversations,
+      addSource,
+      updateSource,
+      removeSource,
+      checkSourceConnection,
       createCustomPage,
       removeCustomPage,
       pinWidgetToPage,
@@ -310,15 +485,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       sources,
       activeSource,
       activeManifest,
-      localizedPages,
+      pages,
+      conversations,
+      conversationsLoading,
       loading,
       error,
       createPageOpen,
+      addSourceOpen,
+      llmSettingsOpen,
       inspectorOpen,
       activePage,
-      openAssistant,
+      openAgentWithPrompt,
+      openAgentForSource,
       refreshWorkspace,
-      refreshSource,
+      refreshConversations,
+      addSource,
+      updateSource,
+      removeSource,
+      checkSourceConnection,
       createCustomPage,
       removeCustomPage,
       pinWidgetToPage,

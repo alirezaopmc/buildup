@@ -68,6 +68,29 @@ export interface WidgetGridProps {
   className?: string;
 }
 
+const HALF_WIDTH_WIDGET_TYPES = new Set<WidgetSpec["type"]>([
+  "bar_chart",
+  "line_chart",
+  "donut_chart",
+  "bar_list",
+]);
+
+/**
+ * Returns the ID of the trailing half-width widget when the count is odd,
+ * allowing it to expand cleanly to full width (`lg:col-span-12`).
+ */
+export function getLastOddHalfWidthWidgetId(
+  widgets: ReadonlyArray<{ id: string; spec: Pick<WidgetSpec, "type"> }>,
+): string | null {
+  const halfWidgets = widgets.filter((w) =>
+    HALF_WIDTH_WIDGET_TYPES.has(w.spec.type),
+  );
+  if (halfWidgets.length % 2 === 1) {
+    return halfWidgets[halfWidgets.length - 1]?.id ?? null;
+  }
+  return null;
+}
+
 export function WidgetGrid({ children, className }: WidgetGridProps) {
   return (
     <div className={cn("grid grid-cols-12 gap-3 sm:gap-4", className)}>
@@ -221,8 +244,28 @@ function BarListContent({
 
 function getTableStatusBadgeVariant(
   label: string,
-): "success" | "warning" | "secondary" | "neutral" {
-  const normalized = label.trim().toLowerCase();
+): "success" | "warning" | "danger" | "secondary" | "neutral" {
+  const normalized = label
+    .trim()
+    .toLowerCase()
+    .replace(/\u200c/g, " ");
+  if (
+    normalized.includes("پرداخت نشده") ||
+    normalized.includes("پرداختنشده") ||
+    normalized.includes("تسویه نشده") ||
+    normalized.includes("تسویهنشده") ||
+    normalized.includes("unpaid") ||
+    normalized.includes("unsettled") ||
+    normalized.includes("overdue") ||
+    normalized.includes("گذشته از موعد") ||
+    normalized.includes("سررسید گذشته") ||
+    normalized.includes("ناموفق") ||
+    normalized.includes("failed") ||
+    normalized.includes("لغو") ||
+    normalized.includes("cancelled")
+  ) {
+    return "danger";
+  }
   if (
     normalized.includes("پرداخت") ||
     normalized.includes("تسویه") ||
@@ -344,11 +387,13 @@ function DataTableContent({
                             className="flex min-w-0 flex-col gap-0.5 text-start"
                           >
                             <dt className="truncate text-muted-foreground">
-                              {col.label.replace(/\s*\([^)]*\)\s*$/u, "")}
+                              {col.kind === "currency"
+                                ? col.label.replace(/\s*\([^)]*\)\s*$/u, "")
+                                : col.label}
                             </dt>
                             <dd
                               className={cn(
-                                "min-w-0 text-foreground",
+                                "min-w-0 break-words [overflow-wrap:anywhere] text-foreground",
                                 (col.kind === "number" ||
                                   col.kind === "currency") &&
                                   "font-medium tabular-nums",

@@ -8,6 +8,9 @@ import {
   Badge,
   Button,
   EmptyState,
+  Field,
+  FieldMessage,
+  Input,
   Skeleton,
   Spinner,
   Tabs,
@@ -17,6 +20,7 @@ import {
   toast,
 } from "@manovaspace/ui";
 import {
+  AlertTriangleIcon,
   ClipboardDocumentListIcon,
   GlobeAltIcon,
   HistoryIcon,
@@ -29,12 +33,14 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { apiClient, type SourceDocResponse } from "@/lib/api-client";
 import { formatAsOf } from "@/lib/format";
+import { notifySourceCheckResult } from "@/lib/source-check";
 
 import { useWorkspace } from "./workspace-context";
 
@@ -55,16 +61,21 @@ export function isSourceInspectorTab(
 
 function SourceInspectorTabSync({
   onTabChange,
+  onSearchParamsChange,
 }: {
   onTabChange: (tab: SourceInspectorTab) => void;
+  onSearchParamsChange: (raw: string) => void;
 }) {
   const searchParams = useSearchParams();
+  const rawParams = searchParams.toString();
   const tabParam = searchParams.get("tab");
 
   useEffect(() => {
-    if (isSourceInspectorTab(tabParam)) {
-      onTabChange(tabParam);
-    }
+    onSearchParamsChange(rawParams);
+  }, [onSearchParamsChange, rawParams]);
+
+  useEffect(() => {
+    onTabChange(isSourceInspectorTab(tabParam) ? tabParam : "health");
   }, [onTabChange, tabParam]);
 
   return null;
@@ -211,27 +222,61 @@ function MarkdownDocBody({
 export function SourceInspectorView({
   sourceId,
   syncTabWithUrl = false,
+  onTabChange,
 }: {
   sourceId: string;
   syncTabWithUrl?: boolean;
+  onTabChange?: (tab: SourceInspectorTab) => void;
 }) {
   const locale = useLocale() as Locale;
   const t = useTranslations("sources");
   const tWs = useTranslations("workspace");
+  const tCommon = useTranslations("common");
   const router = useRouter();
   const pathname = usePathname();
-  const { refreshSource } = useWorkspace();
+  const {
+    checkSourceConnection,
+    openAgentForSource,
+    setActiveSourceId,
+    updateSource,
+  } = useWorkspace();
 
   const [activeTab, setActiveTab] = useState<SourceInspectorTab>("health");
+  const searchParamsRef = useRef("");
+  const handleSyncedTabChange = useCallback(
+    (tab: SourceInspectorTab) => {
+      setActiveTab(tab);
+      onTabChange?.(tab);
+    },
+    [onTabChange],
+  );
+  const handleSearchParamsChange = useCallback((raw: string) => {
+    searchParamsRef.current = raw;
+  }, []);
   const [source, setSource] = useState<SourceSummary | null>(null);
   const [manifest, setManifest] = useState<SourceManifest | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
 
+  const [editingCredentials, setEditingCredentials] = useState(false);
+  const [credUsername, setCredUsername] = useState("");
+  const [credPassword, setCredPassword] = useState("");
+  const [showCredPassword, setShowCredPassword] = useState(false);
+  const [credError, setCredError] = useState<string | null>(null);
+  const [savingCredentials, setSavingCredentials] = useState(false);
+
   const [activeDocTopic, setActiveDocTopic] = useState<string | null>(null);
   const [docContent, setDocContent] = useState<SourceDocResponse | null>(null);
   const [docLoading, setDocLoading] = useState(false);
+  const [docError, setDocError] = useState<string | null>(null);
+  const [docReloadNonce, setDocReloadNonce] = useState(0);
+
+  useEffect(() => {
+    if (syncTabWithUrl) {
+      setActiveSourceId(sourceId);
+    }
+  }, [setActiveSourceId, sourceId, syncTabWithUrl]);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -261,13 +306,18 @@ export function SourceInspectorView({
     if (!activeDocTopic) return;
     let cancelled = false;
     setDocLoading(true);
+    setDocError(null);
+    void docReloadNonce;
     apiClient
       .getSourceDoc(sourceId, activeDocTopic)
       .then((doc) => {
         if (!cancelled) setDocContent(doc);
       })
-      .catch(() => {
-        if (!cancelled) setDocContent(null);
+      .catch((err) => {
+        if (!cancelled) {
+          setDocContent(null);
+          setDocError(err instanceof Error ? err.message : t("errorTitle"));
+        }
       })
       .finally(() => {
         if (!cancelled) setDocLoading(false);
@@ -275,18 +325,71 @@ export function SourceInspectorView({
     return () => {
       cancelled = true;
     };
-  }, [activeDocTopic, sourceId]);
+  }, [activeDocTopic, docReloadNonce, sourceId, t]);
+
+  async function handleSaveCredentials() {
+    if (!source) return;
+    const trimmedUser = credUsername.trim();
+    if (!trimmedUser) {
+      setCredError(t("form.usernameRequired"));
+      return;
+    }
+    if (!credPassword) {
+      setCredError(t("form.passwordRequired"));
+      return;
+    }
+    setSavingCredentials(true);
+    setCredError(null);
+    const { source: updated, error: updateErr } = await updateSource(
+      source.id,
+      {
+        credentials: {
+          username: trimmedUser,
+          password: credPassword,
+        },
+      },
+    );
+    setSavingCredentials(false);
+    if (!updated) {
+      setCredError(updateErr ?? t("credentialsUpdateError"));
+      return;
+    }
+    setSource(updated);
+    setCredUsername("");
+    setCredPassword("");
+    setShowCredPassword(false);
+    setEditingCredentials(false);
+    toast({ title: t("credentialsSavedToast") });
+  }
+
+  async function handleRemoveCredentials() {
+    if (!source) return;
+    setSavingCredentials(true);
+    setCredError(null);
+    const { source: updated, error: updateErr } = await updateSource(
+      source.id,
+      { credentials: null },
+    );
+    setSavingCredentials(false);
+    if (!updated) {
+      setCredError(updateErr ?? t("credentialsUpdateError"));
+      return;
+    }
+    setSource(updated);
+    setCredUsername("");
+    setCredPassword("");
+    setEditingCredentials(false);
+    toast({ title: t("credentialsRemovedToast") });
+  }
 
   async function handleReconnect() {
     setReconnecting(true);
-    const updated = await refreshSource(sourceId);
+    const result = await checkSourceConnection(sourceId);
     setReconnecting(false);
-    if (updated) {
-      setSource(updated);
-      toast({ title: t("reconnectSuccess") });
-    } else {
-      toast({ variant: "destructive", title: t("reconnectError") });
+    if (result) {
+      setSource(result.source);
     }
+    notifySourceCheckResult(result, t);
   }
 
   if (loading) {
@@ -302,20 +405,25 @@ export function SourceInspectorView({
   if (error || !source || !manifest) {
     return (
       <Alert variant="destructive">
-        <AlertTitle>{t("errorTitle")}</AlertTitle>
-        <AlertDescription>
-          <div className="flex flex-col items-start gap-3">
-            <span>{error ?? t("emptyDescription")}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void loadAll()}
-            >
-              {t("retry")}
-            </Button>
+        <div className="flex items-start gap-2.5">
+          <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <AlertTitle>{t("errorTitle")}</AlertTitle>
+            <AlertDescription>
+              <div className="flex flex-col items-start gap-3">
+                <span>{error ?? t("emptyDescription")}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void loadAll()}
+                >
+                  {t("retry")}
+                </Button>
+              </div>
+            </AlertDescription>
           </div>
-        </AlertDescription>
+        </div>
       </Alert>
     );
   }
@@ -326,15 +434,28 @@ export function SourceInspectorView({
       ? tWs("sourceStatus.live")
       : source.status === "snapshot_fallback"
         ? tWs("sourceStatus.snapshot")
-        : source.status === "degraded" || source.status === "needs_reauth"
-          ? tWs("sourceStatus.degraded")
-          : tWs("sourceStatus.reconnecting");
+        : source.status === "needs_reauth"
+          ? tWs("sourceStatus.needsReauth")
+          : source.status === "degraded"
+            ? tWs("sourceStatus.degraded")
+            : source.status === "authenticating"
+              ? tWs("sourceStatus.reconnecting")
+              : tWs("sourceStatus.configured");
 
   function handleTabChange(next: string) {
     if (!isSourceInspectorTab(next)) return;
     setActiveTab(next);
+    onTabChange?.(next);
     if (syncTabWithUrl) {
-      router.replace(`${pathname}?tab=${next}`, { scroll: false });
+      const params = new URLSearchParams(
+        searchParamsRef.current ||
+          (typeof window !== "undefined" ? window.location.search : ""),
+      );
+      params.set("tab", next);
+      const query = params.toString();
+      router.replace(query ? `${pathname}?${query}` : pathname, {
+        scroll: false,
+      });
     }
   }
 
@@ -342,7 +463,10 @@ export function SourceInspectorView({
     <div className="flex flex-col gap-4">
       {syncTabWithUrl ? (
         <Suspense fallback={null}>
-          <SourceInspectorTabSync onTabChange={setActiveTab} />
+          <SourceInspectorTabSync
+            onTabChange={handleSyncedTabChange}
+            onSearchParamsChange={handleSearchParamsChange}
+          />
         </Suspense>
       ) : null}
 
@@ -351,11 +475,8 @@ export function SourceInspectorView({
           <h2 className="max-w-full truncate text-base font-semibold leading-snug text-foreground">
             {source.name[locale]}
           </h2>
-          <p
-            dir="ltr"
-            className="max-w-full truncate text-xs text-muted-foreground"
-          >
-            {source.baseUrl}
+          <p className="max-w-full truncate text-start text-xs text-muted-foreground">
+            <span dir="ltr">{source.baseUrl}</span>
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -368,6 +489,7 @@ export function SourceInspectorView({
       </div>
 
       <Tabs
+        dir={locale === "fa" ? "rtl" : "ltr"}
         value={activeTab}
         onValueChange={handleTabChange}
         className="w-full"
@@ -412,33 +534,227 @@ export function SourceInspectorView({
                   v{source.manifestVersion}
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-4 py-2.5 last:pb-0">
+              <div className="flex items-center justify-between gap-4 py-2.5">
                 <dt className="text-muted-foreground">{t("lastChecked")}</dt>
-                <dd
-                  dir="ltr"
-                  className="font-medium text-foreground tabular-nums"
-                >
+                <dd className="font-medium text-foreground tabular-nums">
                   {source.lastSyncedAt
                     ? formatAsOf(source.lastSyncedAt, locale)
-                    : "-"}
+                    : t("neverChecked")}
                 </dd>
               </div>
+              {source.lastCheckLatencyMs !== null &&
+              source.lastCheckLatencyMs !== undefined ? (
+                <div className="flex items-center justify-between gap-4 py-2.5">
+                  <dt className="text-muted-foreground">{t("latencyLabel")}</dt>
+                  <dd
+                    dir="ltr"
+                    className="font-medium text-foreground tabular-nums"
+                  >
+                    {source.lastCheckLatencyMs}ms
+                    {source.lastCheckStatusCode
+                      ? ` · HTTP ${source.lastCheckStatusCode}`
+                      : ""}
+                  </dd>
+                </div>
+              ) : null}
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <dt className="text-muted-foreground">{t("authLabel")}</dt>
+                <dd className="font-medium text-foreground">
+                  {t(`authTypes.${source.authType}`)}
+                </dd>
+              </div>
+              {source.authType === "user_pass" ? (
+                <div className="flex items-center justify-between gap-4 py-2.5 last:pb-0">
+                  <dt className="text-muted-foreground">
+                    {t("credentialsLabel")}
+                  </dt>
+                  <dd className="flex items-center gap-2">
+                    <Badge
+                      variant={source.hasCredentials ? "success" : "warning"}
+                    >
+                      {source.hasCredentials
+                        ? source.credentialUsernameHint
+                          ? t("credentialsSaved", {
+                              hint: source.credentialUsernameHint,
+                            })
+                          : t("credentialsSavedNoHint")
+                        : t("credentialsMissing")}
+                    </Badge>
+                  </dd>
+                </div>
+              ) : null}
             </dl>
 
-            <Button
-              type="button"
-              variant="outline"
-              disabled={reconnecting}
-              className="w-full sm:w-auto sm:self-start"
-              onClick={() => void handleReconnect()}
-            >
-              {reconnecting ? (
-                <Spinner className="size-4" />
-              ) : (
-                <HistoryIcon className="size-4" aria-hidden />
-              )}
-              <span>{reconnecting ? t("reconnecting") : t("reconnect")}</span>
-            </Button>
+            {source.authType === "user_pass" ? (
+              <div className="flex flex-col gap-3 rounded-xl border border-border/60 bg-muted/25 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-col gap-0.5 text-start">
+                    <span className="text-xs font-semibold text-foreground">
+                      {t("credentialsUpdateTitle")}
+                    </span>
+                    <span className="text-xs leading-relaxed text-muted-foreground">
+                      {t("credentialsUpdateDescription")}
+                    </span>
+                  </div>
+                  {!editingCredentials ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setCredError(null);
+                        setEditingCredentials(true);
+                      }}
+                    >
+                      {source.hasCredentials
+                        ? t("credentialsUpdateAction")
+                        : t("credentialsAddAction")}
+                    </Button>
+                  ) : null}
+                </div>
+
+                {editingCredentials ? (
+                  <div className="flex flex-col gap-3 pt-1">
+                    <Field
+                      label={t("form.usernameLabel")}
+                      htmlFor="inspector-source-username"
+                      required
+                    >
+                      <Input
+                        id="inspector-source-username"
+                        type="text"
+                        dir="ltr"
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        value={credUsername}
+                        placeholder={t("form.usernamePlaceholder")}
+                        disabled={savingCredentials}
+                        onChange={(event) => {
+                          setCredUsername(event.target.value);
+                          if (credError) setCredError(null);
+                        }}
+                      />
+                    </Field>
+                    <Field
+                      label={t("form.passwordLabel")}
+                      htmlFor="inspector-source-password"
+                      required
+                    >
+                      <Input
+                        id="inspector-source-password"
+                        type={showCredPassword ? "text" : "password"}
+                        dir="ltr"
+                        autoComplete="new-password"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        value={credPassword}
+                        placeholder={t("form.passwordPlaceholder")}
+                        disabled={savingCredentials}
+                        onChange={(event) => {
+                          setCredPassword(event.target.value);
+                          if (credError) setCredError(null);
+                        }}
+                        endAddon={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            disabled={savingCredentials}
+                            aria-pressed={showCredPassword}
+                            onClick={() => setShowCredPassword((prev) => !prev)}
+                          >
+                            {showCredPassword
+                              ? t("form.hidePassword")
+                              : t("form.showPassword")}
+                          </Button>
+                        }
+                      />
+                    </Field>
+                    {credError ? (
+                      <FieldMessage variant="error">{credError}</FieldMessage>
+                    ) : null}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={savingCredentials}
+                        onClick={() => void handleSaveCredentials()}
+                      >
+                        {savingCredentials ? (
+                          <Spinner size="sm" decorative />
+                        ) : null}
+                        <span>
+                          {savingCredentials
+                            ? t("credentialsSaving")
+                            : t("credentialsSave")}
+                        </span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={savingCredentials}
+                        onClick={() => {
+                          setCredUsername("");
+                          setCredPassword("");
+                          setShowCredPassword(false);
+                          setCredError(null);
+                          setEditingCredentials(false);
+                        }}
+                      >
+                        {tCommon("cancel")}
+                      </Button>
+                      {source.hasCredentials ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={savingCredentials}
+                          onClick={() => void handleRemoveCredentials()}
+                        >
+                          {t("credentialsRemove")}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {source.lastError ? (
+              <p
+                dir="auto"
+                className="break-words [overflow-wrap:anywhere] rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                {source.lastError}
+              </p>
+            ) : null}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={reconnecting}
+                onClick={() => void handleReconnect()}
+              >
+                {reconnecting ? (
+                  <Spinner size="sm" decorative />
+                ) : (
+                  <HistoryIcon className="size-4" aria-hidden />
+                )}
+                <span>
+                  {reconnecting ? t("reconnecting") : t("checkConnection")}
+                </span>
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => openAgentForSource(source)}
+              >
+                <span>{t("exploreWithAgent")}</span>
+              </Button>
+            </div>
           </section>
         </TabsContent>
 
@@ -460,13 +776,27 @@ export function SourceInspectorView({
                     key={route.routeId}
                     className="flex flex-col gap-1.5 py-3 text-start first:pt-1 last:pb-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
                   >
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-start">
+                    <div className="flex min-w-0 flex-1 flex-col gap-1 text-start">
                       <span className="text-sm font-medium text-foreground">
                         {route.label[locale]}
                       </span>
                       <span className="text-xs leading-relaxed text-muted-foreground">
                         {route.description}
                       </span>
+                      {route.queryParams.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          {route.queryParams.map((param) => (
+                            <Badge
+                              key={`${route.routeId}-${param}`}
+                              variant="outline"
+                            >
+                              <span dir="ltr" className="font-mono text-[11px]">
+                                ?{param}
+                              </span>
+                            </Badge>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
                     <span
                       dir="ltr"
@@ -512,7 +842,9 @@ export function SourceInspectorView({
                         <Badge variant="secondary">
                           <span dir="ltr">{cap.httpMethod}</span>
                         </Badge>
-                        <Badge variant="success">{t("readOnlyBadge")}</Badge>
+                        <Badge variant="success">
+                          <span dir="ltr">mutating: false</span>
+                        </Badge>
                       </div>
                     </div>
                     <p className="text-start text-xs leading-relaxed text-muted-foreground">
@@ -579,6 +911,33 @@ export function SourceInspectorView({
                     <Skeleton className="h-4 w-4/5" />
                     <Skeleton className="h-4 w-3/5" />
                   </div>
+                ) : docError ? (
+                  <Alert variant="destructive">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangleIcon
+                        className="mt-0.5 size-4 shrink-0"
+                        aria-hidden
+                      />
+                      <div className="min-w-0 flex-1">
+                        <AlertTitle>{t("errorTitle")}</AlertTitle>
+                        <AlertDescription>
+                          <div className="flex flex-col items-start gap-2">
+                            <span>{docError}</span>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                setDocReloadNonce((prev) => prev + 1)
+                              }
+                            >
+                              {t("retry")}
+                            </Button>
+                          </div>
+                        </AlertDescription>
+                      </div>
+                    </div>
+                  </Alert>
                 ) : docContent ? (
                   <MarkdownDocBody
                     content={docContent.content}
