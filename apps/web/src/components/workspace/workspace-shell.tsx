@@ -3,12 +3,6 @@
 import type { Locale } from "@buildup/shared";
 import {
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
   Input,
   Label,
   MobileBottomTabBar,
@@ -22,6 +16,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@manovaspace/ui";
+import { ResponsiveSheet } from "@manovaspace/ui/experimental";
 import {
   ArrowRightOnRectangleIcon,
   Bars3Icon,
@@ -528,7 +523,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             <h1 className="truncate text-base font-semibold tracking-tight text-foreground">
               {pageHeaderTitle}
             </h1>
+          </div>
 
+          <div className="flex shrink-0 items-center gap-1.5">
             <Button
               type="button"
               variant="outline"
@@ -543,9 +540,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               />
               <span>{shortSourceName}</span>
             </Button>
-          </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
             {!isAssistantRoute ? (
               <Button
                 type="button"
@@ -687,40 +682,51 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         </SheetContent>
       </Sheet>
 
-      {/* Create Page Dialog */}
-      <Dialog open={createPageOpen} onOpenChange={setCreatePageOpen}>
-        <DialogContent closeLabel={tCommon("close")}>
-          <DialogHeader>
-            <DialogTitle>{tPages("createTitle")}</DialogTitle>
-            <DialogDescription>{tPages("createDescription")}</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleCreatePage} className="flex flex-col gap-4">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="new-page-title">{tPages("nameLabel")}</Label>
-              <Input
-                id="new-page-title"
-                value={newPageTitle}
-                onChange={(event) => setNewPageTitle(event.target.value)}
-                placeholder={tPages("namePlaceholder")}
-                disabled={creating}
-                autoFocus
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setCreatePageOpen(false)}
-              >
-                {tPages("cancel")}
-              </Button>
-              <Button type="submit" disabled={!newPageTitle.trim() || creating}>
-                {creating ? tPages("create") : tPages("confirmCreate")}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* Create Page Modal */}
+      <ResponsiveSheet
+        open={createPageOpen}
+        onOpenChange={setCreatePageOpen}
+        presentation="modal"
+        title={tPages("createTitle")}
+        description={tPages("createDescription")}
+        closeLabel={tCommon("close")}
+        className="sm:max-w-md"
+        footer={
+          <div className="flex flex-col-reverse gap-2 px-1 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCreatePageOpen(false)}
+              disabled={creating}
+            >
+              {tPages("cancel")}
+            </Button>
+            <Button
+              type="submit"
+              form="create-page-form"
+              disabled={!newPageTitle.trim() || creating}
+            >
+              {creating ? tPages("create") : tPages("confirmCreate")}
+            </Button>
+          </div>
+        }
+      >
+        <form
+          id="create-page-form"
+          onSubmit={handleCreatePage}
+          className="flex flex-col gap-2"
+        >
+          <Label htmlFor="new-page-title">{tPages("nameLabel")}</Label>
+          <Input
+            id="new-page-title"
+            value={newPageTitle}
+            onChange={(event) => setNewPageTitle(event.target.value)}
+            placeholder={tPages("namePlaceholder")}
+            disabled={creating}
+            autoFocus
+          />
+        </form>
+      </ResponsiveSheet>
     </div>
   );
 }
