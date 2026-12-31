@@ -25,6 +25,8 @@ import { useState } from "react";
 import { useWorkspace } from "@/components/workspace/workspace-context";
 import { Link } from "@/i18n/navigation";
 
+import { EditModeButton } from "./edit-mode-button";
+
 export default function WorkspacePagesIndexPage() {
   const locale = useLocale() as Locale;
   const tPages = useTranslations("pages");
@@ -40,6 +42,7 @@ export default function WorkspacePagesIndexPage() {
     removeCustomPage,
   } = useWorkspace();
 
+  const [editMode, setEditMode] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
   if (loading) {
@@ -99,10 +102,22 @@ export default function WorkspacePagesIndexPage() {
           </h2>
           <p className="text-xs text-muted-foreground">{tPages("subtitle")}</p>
         </div>
-        <Button type="button" size="sm" onClick={() => setCreatePageOpen(true)}>
-          <PlusIcon className="size-4" aria-hidden />
-          <span>{tPages("create")}</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          <EditModeButton
+            editing={editMode}
+            onToggle={() => setEditMode((prev) => !prev)}
+          />
+          {editMode ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setCreatePageOpen(true)}
+            >
+              <PlusIcon className="size-4" aria-hidden />
+              <span>{tPages("create")}</span>
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       {pages.length === 0 ? (
@@ -110,12 +125,6 @@ export default function WorkspacePagesIndexPage() {
           icon={<RectangleStackIcon className="size-6" aria-hidden />}
           title={tPages("emptyTitle")}
           description={tPages("emptyDescription")}
-          action={
-            <Button type="button" onClick={() => setCreatePageOpen(true)}>
-              <PlusIcon className="size-4" aria-hidden />
-              <span>{tPages("emptyAction")}</span>
-            </Button>
-          }
         />
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -161,7 +170,7 @@ export default function WorkspacePagesIndexPage() {
                   <Button asChild variant="outline" size="sm">
                     <Link href={href}>{tPages("openPage")}</Link>
                   </Button>
-                  {!page.isDefault ? (
+                  {editMode && !page.isDefault ? (
                     <Button
                       type="button"
                       variant="ghost"

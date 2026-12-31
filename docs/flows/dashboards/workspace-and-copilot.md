@@ -34,7 +34,7 @@ As a business manager, I want to inspect a pre-built overview of my business dat
 ## States
 
 - Loading: Skeleton cards (`Skeleton`) fill widget slots; CopilotKit panel shows live tool-call status while querying.
-- Empty: A new custom page with no pinned widgets displays `@manovaspace/ui` `EmptyState` with suggested example prompts from the active Domain Pack. Zero-row query results show an empty-data state inside the widget card.
+- A custom page with no pinned widgets displays a localized empty state as described in [Custom Pages](custom-page-and-copilot.md). Zero-row query results show an empty-data state inside the widget card.
 - Error: Failed widget queries or invalid specs show an `@manovaspace/ui` `Alert` with retry; refused/unsupported prompts clearly list available read-only capabilities instead of hallucinating.
 - Snapshot provenance: When `dataMode === "snapshot"`, the widget displays a clear badge showing the `asOf` timestamp.
 
