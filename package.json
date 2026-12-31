@@ -2,32 +2,29 @@
   "name": "buildup",
   "version": "0.1.0",
   "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "dev": "next dev --hostname ${DEV_HOST:-172.18.0.1} --port ${PORT:-10075}",
-    "dev:local": "next dev --hostname 127.0.0.1 --port ${PORT:-10075}",
-    "build": "next build",
-    "start": "next start --hostname ${HOST:-127.0.0.1} --port ${PORT:-10075}",
-    "typecheck": "tsc --noEmit",
+    "dev": "bun run --filter @buildup/shared build && bun run --parallel --filter @buildup/web --filter @buildup/api dev",
+    "dev:web": "bun run --filter @buildup/shared build && bun run --filter @buildup/web dev",
+    "dev:web:local": "bun run --filter @buildup/shared build && bun run --filter @buildup/web dev:local",
+    "dev:api": "bun run --filter @buildup/shared build && bun run --filter @buildup/api dev",
+    "build": "bun run --filter @buildup/shared build && bun run --filter @buildup/api build && bun run --filter @buildup/web build",
+    "build:shared": "bun run --filter @buildup/shared build",
+    "build:api": "bun run --filter @buildup/shared build && bun run --filter @buildup/api build",
+    "build:web": "bun run --filter @buildup/shared build && bun run --filter @buildup/web build",
+    "start:web": "bun run --filter @buildup/web start",
+    "start:api": "bun run --filter @buildup/api start",
+    "typecheck": "bun run --filter @buildup/shared build && bun run --filter @buildup/shared typecheck && bun run --filter @buildup/api typecheck && bun run --filter @buildup/web typecheck",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "clean": "rm -rf .next"
-  },
-  "dependencies": {
-    "@manovaspace/tokens": "^2.2.0",
-    "@manovaspace/ui": "^1.26.0",
-    "next": "16.4.6",
-    "next-intl": "^4.17.5",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "clean": "rm -rf .next apps/web/.next apps/api/dist packages/shared/dist"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
     "@manovaspace/tsconfig": "^0.1.2",
-    "@tailwindcss/postcss": "^4.3.2",
-    "@types/node": "^24.0.0",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "tailwindcss": "^4.3.2",
     "typescript": "^6.0.3"
   },
   "packageManager": "bun@1.4.5",

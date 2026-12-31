@@ -1,0 +1,16 @@
+export const DEFAULT_API_PREFIX = "api" as const;
+
+export type ServiceStatus = "ok" | "degraded";
+
+export interface ApiInfoResponse {
+  name: string;
+  version: string;
+  status: ServiceStatus;
+}
+
+export interface HealthResponse {
+  status: ServiceStatus;
+  service: string;
+  timestamp: string;
+  uptimeSeconds: number;
+}
