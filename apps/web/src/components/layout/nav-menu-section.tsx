@@ -38,6 +38,12 @@ function itemStateClass(active: boolean): string {
     : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground";
 }
 
+function sectionTriggerStateClass(active: boolean): string {
+  return active
+    ? "border-transparent text-foreground hover:bg-muted/60"
+    : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground";
+}
+
 function subItemStateClass(active: boolean): string {
   return active
     ? "border-primary bg-primary/10 font-medium text-foreground"
@@ -160,7 +166,7 @@ export function NavMenuSection({
     <Collapsible open={open} onOpenChange={setOpen} className="flex flex-col">
       <CollapsibleTrigger
         type="button"
-        className={`${itemBaseClass} cursor-pointer ${itemStateClass(active)}`}
+        className={`${itemBaseClass} cursor-pointer ${sectionTriggerStateClass(active)}`}
       >
         {Icon ? (
           <Icon
