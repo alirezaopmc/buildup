@@ -69,6 +69,8 @@ const TEXT_EN: Record<string, string> = {
   "تایید شده": "Approved",
   تأیید‌شده: "Approved",
   "تأیید شده": "Approved",
+  "تایید مالی": "Finance approved",
+  "تأیید مالی": "Finance approved",
   "در انتظار پرداخت": "Pending",
   "در انتظار تایید": "Pending approval",
   "در انتظار تأیید": "Pending approval",
@@ -79,6 +81,18 @@ function tr(value: string, locale: Locale): string {
   if (locale === "fa") return value;
   const trimmed = value.trim();
   return TEXT_EN[trimmed] ?? value;
+}
+
+function localizeAxisLabel(label: string, locale: Locale): string {
+  if (locale === "fa") return label;
+  const weekMatch = label.trim().match(/^هفته\s+([0-9۰-۹٠-٩]+)$/);
+  if (weekMatch?.[1]) {
+    const latin = weekMatch[1]
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+    return `Week ${latin}`;
+  }
+  return tr(label, locale);
 }
 
 export function localizeWidgetSpec(
@@ -151,6 +165,14 @@ export function localizeWidgetSpec(
             ...s,
             label: tr(s.label, locale),
           })),
+          rows: spec.data.rows.map((row) => {
+            const xVal = row[spec.data.xKey];
+            if (typeof xVal !== "string") return row;
+            return {
+              ...row,
+              [spec.data.xKey]: localizeAxisLabel(xVal, locale),
+            };
+          }),
         },
       };
     case "donut_chart":

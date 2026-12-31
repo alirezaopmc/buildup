@@ -105,7 +105,7 @@ function KpiCardContent({
       >
         <span
           className={cn(
-            "truncate text-lg font-bold tracking-tight text-foreground sm:text-2xl",
+            "truncate text-lg font-bold tracking-tight text-foreground xl:text-2xl",
             locale === "en" && "tabular-nums",
           )}
         >
