@@ -292,28 +292,43 @@ export async function createChatModelForUser(
     return new MockAgentChatModel();
   }
 
-  if (!userSettings) {
+  let rawBaseUrl: string;
+  let apiKey: string;
+  let modelName: string;
+
+  if (userSettings) {
+    if (!config.secretsEncryptionKey) {
+      throw new Error(
+        "SECRETS_ENCRYPTION_KEY is not configured in agent-worker.",
+      );
+    }
+    rawBaseUrl = userSettings.base_url;
+    apiKey = decryptSecret(
+      userSettings.api_key_encrypted,
+      config.secretsEncryptionKey,
+    );
+    modelName = userSettings.model;
+  } else if (
+    config.llmMode === "auto" &&
+    config.openaiBaseUrl &&
+    config.openaiApiKey &&
+    config.openaiModel
+  ) {
+    rawBaseUrl = config.openaiBaseUrl;
+    apiKey = config.openaiApiKey;
+    modelName = config.openaiModel;
+  } else {
     throw new Error(
       "LLM_CONFIG_REQUIRED: User has not configured an OpenAI-compatible LLM API URL, API key, and model.",
     );
   }
 
-  if (!config.secretsEncryptionKey) {
-    throw new Error(
-      "SECRETS_ENCRYPTION_KEY is not configured in agent-worker.",
-    );
-  }
-
-  const safeBaseUrl = await validateExternalBaseUrl(userSettings.base_url, {
+  const safeBaseUrl = await validateExternalBaseUrl(rawBaseUrl, {
     allowPrivate: config.allowPrivateLlmEndpoints,
   });
-  const apiKey = decryptSecret(
-    userSettings.api_key_encrypted,
-    config.secretsEncryptionKey,
-  );
 
   const baseModel = new ChatOpenAI({
-    model: userSettings.model,
+    model: modelName,
     apiKey,
     useResponsesApi: false,
     temperature: 0,
@@ -343,7 +358,7 @@ export async function createChatModelForUser(
     wireTools.length > 0 ? baseModel.bindTools(wireTools) : baseModel;
 
   return {
-    name: `openai:${userSettings.model}`,
+    name: `openai:${modelName}`,
     async invoke(messages, options) {
       try {
         const response = await bound.invoke(messages, {

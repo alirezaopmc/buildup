@@ -1,5 +1,6 @@
 "use client";
 
+import type { Locale } from "@buildup/shared";
 import {
   Alert,
   AlertDescription,
@@ -8,21 +9,24 @@ import {
   Button,
   ConfirmDialog,
   EmptyState,
+  persianizeDigits,
   Skeleton,
 } from "@manovaspace/ui";
 import {
+  AlertTriangleIcon,
   HomeIcon,
   PlusIcon,
   RectangleStackIcon,
   TrashIcon,
 } from "@manovaspace/ui/icons";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { useWorkspace } from "@/components/workspace/workspace-context";
 import { Link } from "@/i18n/navigation";
 
 export default function WorkspacePagesIndexPage() {
+  const locale = useLocale() as Locale;
   const tPages = useTranslations("pages");
   const tCommon = useTranslations("common");
   const tWs = useTranslations("workspace");
@@ -57,20 +61,25 @@ export default function WorkspacePagesIndexPage() {
   if (error) {
     return (
       <Alert variant="destructive">
-        <AlertTitle>{tPages("errorTitle")}</AlertTitle>
-        <AlertDescription>
-          <div className="flex flex-col items-start gap-3">
-            <span>{error}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void refreshWorkspace()}
-            >
-              {tCommon("retry")}
-            </Button>
+        <div className="flex items-start gap-2.5">
+          <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <AlertTitle>{tPages("errorTitle")}</AlertTitle>
+            <AlertDescription>
+              <div className="flex flex-col items-start gap-3">
+                <span>{error}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void refreshWorkspace()}
+                >
+                  {tCommon("retry")}
+                </Button>
+              </div>
+            </AlertDescription>
           </div>
-        </AlertDescription>
+        </div>
       </Alert>
     );
   }
@@ -133,8 +142,13 @@ export default function WorkspacePagesIndexPage() {
                       >
                         {page.title}
                       </Link>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {tPages("widgetCount", { count: page.widgets.length })}
+                      <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                        {tPages("widgetCount", {
+                          count:
+                            locale === "fa"
+                              ? persianizeDigits(page.widgets.length)
+                              : page.widgets.length,
+                        })}
                       </p>
                     </div>
                   </div>

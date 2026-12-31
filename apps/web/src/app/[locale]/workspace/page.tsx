@@ -12,29 +12,38 @@ import {
 } from "@manovaspace/ui";
 import {
   AlertTriangleIcon,
+  BoltIcon,
   ChartBarIcon,
-  ChatBubbleLeftIcon,
+  GlobeAltIcon,
+  PlusIcon,
   SlidersIcon,
 } from "@manovaspace/ui/icons";
 import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
-import { WidgetGrid, WidgetRenderer } from "@/components/widgets";
+import {
+  getLastOddHalfWidthWidgetId,
+  WidgetGrid,
+  WidgetRenderer,
+} from "@/components/widgets";
 import { SourceStatusBanner } from "@/components/workspace/source-status-banner";
 import { useWorkspace } from "@/components/workspace/workspace-context";
 
 export default function WorkspaceOverviewPage() {
   const locale = useLocale() as Locale;
   const t = useTranslations("workspace");
+  const tSources = useTranslations("sources");
   const tPages = useTranslations("pages");
   const tCommon = useTranslations("common");
 
   const {
+    sources,
     pages,
     loading,
     error,
     refreshWorkspace,
-    openAssistant,
+    setAddSourceOpen,
+    openAgentWithPrompt,
     removeWidgetFromPage,
   } = useWorkspace();
 
@@ -65,22 +74,57 @@ export default function WorkspaceOverviewPage() {
   if (error) {
     return (
       <Alert variant="destructive">
-        <AlertTriangleIcon className="size-4" aria-hidden />
-        <AlertTitle>{tCommon("error")}</AlertTitle>
-        <AlertDescription>
-          <div className="flex flex-col items-start gap-3">
-            <span>{error}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void refreshWorkspace()}
-            >
-              {tCommon("retry")}
-            </Button>
+        <div className="flex items-start gap-2.5">
+          <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <AlertTitle>{tCommon("error")}</AlertTitle>
+            <AlertDescription>
+              <div className="flex flex-col items-start gap-3">
+                <span>{error}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void refreshWorkspace()}
+                >
+                  {tCommon("retry")}
+                </Button>
+              </div>
+            </AlertDescription>
           </div>
-        </AlertDescription>
+        </div>
       </Alert>
+    );
+  }
+
+  if (
+    sources.length === 0 &&
+    (!overviewPage || overviewPage.widgets.length === 0)
+  ) {
+    return (
+      <div className="flex min-h-[55dvh] items-center justify-center">
+        <EmptyState
+          icon={<GlobeAltIcon className="size-6" aria-hidden />}
+          title={t("onboardingTitle")}
+          description={t("onboardingDescription")}
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button type="button" onClick={() => setAddSourceOpen(true)}>
+                <PlusIcon className="size-4" aria-hidden />
+                <span>{tSources("addSource")}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => openAgentWithPrompt()}
+              >
+                <BoltIcon className="size-4" aria-hidden />
+                <span>{t("openAssistant")}</span>
+              </Button>
+            </div>
+          }
+        />
+      </div>
     );
   }
 
@@ -108,8 +152,8 @@ export default function WorkspaceOverviewPage() {
           title={t("emptyOverviewTitle")}
           description={t("emptyOverviewDescription")}
           action={
-            <Button type="button" onClick={() => openAssistant()}>
-              <ChatBubbleLeftIcon className="size-4" aria-hidden />
+            <Button type="button" onClick={() => openAgentWithPrompt()}>
+              <BoltIcon className="size-4" aria-hidden />
               <span>{t("openAssistant")}</span>
             </Button>
           }
@@ -117,21 +161,9 @@ export default function WorkspaceOverviewPage() {
       ) : (
         <WidgetGrid>
           {(() => {
-            const halfWidthTypes = new Set([
-              "bar_chart",
-              "line_chart",
-              "donut_chart",
-              "bar_list",
-            ]);
-            const halfCount = overviewPage.widgets.filter((w) =>
-              halfWidthTypes.has(w.spec.type),
-            ).length;
-            const lastHalfId =
-              halfCount % 2 === 1
-                ? [...overviewPage.widgets]
-                    .reverse()
-                    .find((w) => halfWidthTypes.has(w.spec.type))?.id
-                : null;
+            const lastHalfId = getLastOddHalfWidthWidgetId(
+              overviewPage.widgets,
+            );
 
             return overviewPage.widgets.map((widget) => (
               <WidgetRenderer

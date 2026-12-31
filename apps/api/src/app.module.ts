@@ -21,7 +21,6 @@ import { PagesModule } from "./pages/pages.module.js";
 import { QueueModule } from "./queue/queue.module.js";
 import { RunsModule } from "./runs/runs.module.js";
 import { SourcesModule } from "./sources/sources.module.js";
-import { StoreModule } from "./store/store.module.js";
 import { ToolsModule } from "./tools/tools.module.js";
 
 @Module({
@@ -32,7 +31,6 @@ import { ToolsModule } from "./tools/tools.module.js";
     QueueModule,
     OutboxModule,
     EventsModule,
-    StoreModule,
     HealthModule,
     AuthModule,
     LlmSettingsModule,

@@ -43,6 +43,27 @@
       "when": 1798715037189,
       "tag": "0005_mcp_and_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798717900000,
+      "tag": "0006_sources_and_dashboards",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798720000000,
+      "tag": "0007_source_credentials",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798720500000,
+      "tag": "0008_source_manifest_data",
+      "breakpoints": true
     }
   ]
 }

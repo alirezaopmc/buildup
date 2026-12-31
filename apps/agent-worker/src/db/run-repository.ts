@@ -7,6 +7,7 @@ import {
   type MessageContentPart,
   redactRecord,
   runEventChannel,
+  type SourceManifestData,
   type ToolSource,
 } from "@buildup/shared";
 import { Redis } from "ioredis";
@@ -42,6 +43,18 @@ export interface UserLlmSettingsRow {
   base_url: string;
   api_key_encrypted: string;
   model: string;
+}
+
+export interface SourceContextRow {
+  id: string;
+  name_fa: string;
+  name_en: string;
+  base_url: string;
+  auth_type: string;
+  status: string;
+  route_count: number;
+  capability_count: number;
+  manifest_json: SourceManifestData | null;
 }
 
 export interface PendingInterruptRow {
@@ -83,6 +96,40 @@ export class RunRepository {
       [userId],
     );
     return res.rows[0] ?? null;
+  }
+
+  async getSourceById(
+    userId: string,
+    sourceId: string,
+  ): Promise<SourceContextRow | null> {
+    const res = await this.pool.query<SourceContextRow>(
+      `
+        SELECT id, name_fa, name_en, base_url, auth_type, status, route_count, capability_count, manifest_json
+        FROM sources
+        WHERE user_id = $1 AND (id::text = $2 OR slug = LOWER($2))
+        LIMIT 1
+      `,
+      [userId, sourceId],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async getLastConversationSourceId(
+    conversationId: string,
+  ): Promise<string | null> {
+    const res = await this.pool.query<{ source_id: string | null }>(
+      `
+        SELECT options->>'sourceId' AS source_id
+        FROM agent_runs
+        WHERE conversation_id = $1
+          AND options->>'sourceId' IS NOT NULL
+          AND btrim(options->>'sourceId') <> ''
+        ORDER BY created_at DESC
+        LIMIT 1
+      `,
+      [conversationId],
+    );
+    return res.rows[0]?.source_id?.trim() || null;
   }
 
   async acquireRunLease(

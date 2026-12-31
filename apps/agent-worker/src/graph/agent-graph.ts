@@ -8,6 +8,7 @@ import {
 import {
   AIMessage,
   type BaseMessage,
+  SystemMessage,
   ToolMessage,
 } from "@langchain/core/messages";
 import {
@@ -38,6 +39,14 @@ export const AgentGraphState = Annotation.Root({
   activeBrowserSessionId: Annotation<string | null>({
     reducer: (_left, right) => right,
     default: () => null,
+  }),
+  sourceId: Annotation<string | null>({
+    reducer: (_left, right) => right,
+    default: () => null,
+  }),
+  autoLoginAttempted: Annotation<boolean>({
+    reducer: (_left, right) => right,
+    default: () => false,
   }),
   currentGoal: Annotation<string>({
     reducer: (_left, right) => right,
@@ -70,6 +79,22 @@ export class RunCancelledError extends Error {
   }
 }
 
+export type SavedSourceCredentialDeliveryResult =
+  | {
+      delivered: false;
+      reason: "no_credentials" | "error";
+      error?: string;
+    }
+  | {
+      delivered: true;
+      outcome:
+        | "authentication_success"
+        | "authentication_failed"
+        | "needs_another_input";
+      currentUrl: string | null;
+      pageTitle: string | null;
+    };
+
 export interface AgentGraphDeps {
   repository: RunRepository;
   toolRegistry: WorkerToolRegistry;
@@ -77,6 +102,15 @@ export interface AgentGraphDeps {
   checkpointer: PostgresSaver;
   maxToolIterations: number;
   getSignal: (runId: string) => AbortSignal;
+  deliverSavedSourceCredentials?: (params: {
+    userId: string;
+    sourceId: string;
+    browserSessionId: string;
+    usernameSelector?: string;
+    passwordSelector?: string;
+    submitSelector?: string;
+    signal: AbortSignal;
+  }) => Promise<SavedSourceCredentialDeliveryResult>;
 }
 
 function messageText(msg: BaseMessage | undefined): string {
@@ -271,7 +305,21 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
 
   const agentReasoningNode = async (state: AgentGraphStateType) => {
     const signal = await assertNotCancelled(state.runId);
-    const response = await deps.model.invoke(state.messages, { signal });
+    // Keep only the latest system prompt at index 0 so older checkpoints never
+    // send duplicate SystemMessages to the model.
+    const systemMessages = state.messages.filter(
+      (msg) => msg instanceof SystemMessage,
+    );
+    const activeSystem =
+      systemMessages.find((msg) => msg.id === "system-instructions") ??
+      systemMessages[systemMessages.length - 1];
+    const modelMessages = activeSystem
+      ? [
+          activeSystem,
+          ...state.messages.filter((msg) => !(msg instanceof SystemMessage)),
+        ]
+      : state.messages;
+    const response = await deps.model.invoke(modelMessages, { signal });
     const nextIteration = state.iteration + 1;
     const hasToolCalls =
       Array.isArray(response.tool_calls) && response.tool_calls.length > 0;
@@ -452,7 +500,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
   };
 
   const requestUserInputNode = async (state: AgentGraphStateType) => {
-    await assertNotCancelled(state.runId);
+    const signal = await assertNotCancelled(state.runId);
     const lastMessage = state.messages[state.messages.length - 1];
     if (
       !(lastMessage instanceof AIMessage) ||
@@ -475,6 +523,144 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
       call.args,
       state.activeBrowserSessionId,
     );
+
+    let autoLoginAttempted = state.autoLoginAttempted;
+    if (
+      call.name === "user.request_credential" &&
+      state.sourceId &&
+      !state.autoLoginAttempted &&
+      mapped.browserSessionId &&
+      deps.deliverSavedSourceCredentials
+    ) {
+      autoLoginAttempted = true;
+      const callArgs =
+        typeof call.args === "object" && call.args !== null
+          ? (call.args as Record<string, unknown>)
+          : {};
+      await deps.repository.appendEvent(
+        state.conversationId,
+        state.runId,
+        "tool.started",
+        {
+          toolCallId,
+          toolName: "source.auto_login",
+          idempotencyKey: `${idempotencyKey}:auto_login`,
+        },
+      );
+      const delivery = await deps.deliverSavedSourceCredentials({
+        userId: state.userId,
+        sourceId: state.sourceId,
+        browserSessionId: mapped.browserSessionId,
+        usernameSelector: asNonEmptyString(callArgs.usernameSelector),
+        passwordSelector: asNonEmptyString(callArgs.passwordSelector),
+        submitSelector: asNonEmptyString(callArgs.submitSelector),
+        signal,
+      });
+
+      if (delivery.delivered && delivery.outcome === "authentication_success") {
+        const output = {
+          usedSavedCredentials: true,
+          outcome: delivery.outcome,
+          currentUrl: delivery.currentUrl,
+          pageTitle: delivery.pageTitle,
+          note: "Saved source credentials were submitted securely to the browser session without exposing them to the model. Verify authentication with browser.get_page_info and browser.get_accessibility_tree.",
+        };
+        await deps.repository.appendEvent(
+          state.conversationId,
+          state.runId,
+          "tool.completed",
+          {
+            toolCallId,
+            toolName: "source.auto_login",
+            output,
+          },
+        );
+        return {
+          messages: [
+            new ToolMessage({
+              tool_call_id: toolCallId,
+              name: call.name,
+              content: JSON.stringify(output),
+            }),
+          ],
+          autoLoginAttempted: true,
+          pendingInterruptId: null,
+          status: "running",
+          completedSteps: ["source_auto_login_ok"],
+        };
+      }
+
+      if (delivery.delivered && delivery.outcome === "needs_another_input") {
+        const output = {
+          usedSavedCredentials: true,
+          outcome: delivery.outcome,
+          currentUrl: delivery.currentUrl,
+          pageTitle: delivery.pageTitle,
+          note: "Saved source credentials were submitted, and the site requests an additional verification step (such as OTP). Inspect the page and call user.request_otp if needed.",
+        };
+        await deps.repository.appendEvent(
+          state.conversationId,
+          state.runId,
+          "tool.completed",
+          {
+            toolCallId,
+            toolName: "source.auto_login",
+            output,
+          },
+        );
+        return {
+          messages: [
+            new ToolMessage({
+              tool_call_id: toolCallId,
+              name: call.name,
+              content: JSON.stringify(output),
+            }),
+          ],
+          autoLoginAttempted: true,
+          pendingInterruptId: null,
+          status: "running",
+          completedSteps: ["source_auto_login_otp"],
+        };
+      }
+
+      if (delivery.delivered && delivery.outcome === "authentication_failed") {
+        await deps.repository.appendEvent(
+          state.conversationId,
+          state.runId,
+          "tool.failed",
+          {
+            toolCallId,
+            toolName: "source.auto_login",
+            error: "Saved source credentials were rejected by the login form.",
+          },
+        );
+        mapped.description = mapped.description
+          ? `${mapped.description} (Saved credentials failed — please enter updated credentials.)`
+          : "Saved credentials failed — please enter updated credentials.";
+      } else if (!delivery.delivered && delivery.reason === "error") {
+        await deps.repository.appendEvent(
+          state.conversationId,
+          state.runId,
+          "tool.failed",
+          {
+            toolCallId,
+            toolName: "source.auto_login",
+            error: delivery.error ?? "Auto-login delivery failed",
+          },
+        );
+      } else {
+        await deps.repository.appendEvent(
+          state.conversationId,
+          state.runId,
+          "tool.completed",
+          {
+            toolCallId,
+            toolName: "source.auto_login",
+            output: { usedSavedCredentials: false, reason: "no_credentials" },
+          },
+        );
+      }
+    }
 
     const { interrupt: dbInterrupt, created } =
       await deps.repository.findOrCreatePendingInterrupt({
@@ -534,6 +720,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           content: JSON.stringify(safeResume),
         }),
       ],
+      autoLoginAttempted,
       pendingInterruptId: null,
       status: "running",
       completedSteps: [`interrupt_${dbInterrupt.id}`],

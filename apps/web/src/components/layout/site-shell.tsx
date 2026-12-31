@@ -148,12 +148,9 @@ export function SiteShell({
 
             <SheetFooter className="border-t border-border/70 px-4 py-4">
               <MenuPreferences locale={locale} onNavigate={closeMenu} />
-              <span
-                dir="ltr"
-                className="pt-1 text-start text-[11px] text-muted-foreground"
-              >
-                buildup.demo.manova.space
-              </span>
+              <p className="pt-1 text-start text-[11px] text-muted-foreground">
+                <span dir="ltr">buildup.demo.manova.space</span>
+              </p>
             </SheetFooter>
           </SheetContent>
         </Sheet>
@@ -163,7 +160,7 @@ export function SiteShell({
         </main>
 
         <footer className="border-t border-border/70">
-          <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-5 text-xs text-muted-foreground sm:px-6">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-5 text-xs text-muted-foreground sm:px-6">
             <span>{tFooter("copy")}</span>
             <span dir="ltr">buildup.demo.manova.space</span>
           </div>

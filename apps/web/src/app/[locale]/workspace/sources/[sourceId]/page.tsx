@@ -2,6 +2,7 @@ import { setRequestLocale } from "next-intl/server";
 import { use } from "react";
 
 import { SourceInspectorView } from "@/components/workspace/source-inspector-view";
+import { safeDecodePathSegment } from "@/lib/source-prompts";
 
 export default function SourceInspectorPage({
   params,
@@ -13,7 +14,7 @@ export default function SourceInspectorPage({
 
   return (
     <SourceInspectorView
-      sourceId={decodeURIComponent(sourceId)}
+      sourceId={safeDecodePathSegment(sourceId)}
       syncTabWithUrl
     />
   );

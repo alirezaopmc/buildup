@@ -23,10 +23,15 @@ import {
 import { useLocale, useTranslations } from "next-intl";
 import { use, useState } from "react";
 
-import { WidgetGrid, WidgetRenderer } from "@/components/widgets";
+import {
+  getLastOddHalfWidthWidgetId,
+  WidgetGrid,
+  WidgetRenderer,
+} from "@/components/widgets";
 import { SourceStatusBanner } from "@/components/workspace/source-status-banner";
 import { useWorkspace } from "@/components/workspace/workspace-context";
 import { Link, useRouter } from "@/i18n/navigation";
+import { safeDecodePathSegment } from "@/lib/source-prompts";
 
 export default function CustomWorkspacePage({
   params,
@@ -34,7 +39,7 @@ export default function CustomWorkspacePage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = use(params);
-  const decodedSlug = decodeURIComponent(slug);
+  const decodedSlug = safeDecodePathSegment(slug);
 
   const locale = useLocale() as Locale;
   const router = useRouter();
@@ -48,7 +53,7 @@ export default function CustomWorkspacePage({
     loading,
     error,
     refreshWorkspace,
-    openAssistant,
+    openAgentWithPrompt,
     removeCustomPage,
     removeWidgetFromPage,
   } = useWorkspace();
@@ -87,21 +92,25 @@ export default function CustomWorkspacePage({
   if (error) {
     return (
       <Alert variant="destructive">
-        <AlertTriangleIcon className="size-4" aria-hidden />
-        <AlertTitle>{tCommon("error")}</AlertTitle>
-        <AlertDescription>
-          <div className="flex flex-col items-start gap-3">
-            <span>{error}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void refreshWorkspace()}
-            >
-              {tCommon("retry")}
-            </Button>
+        <div className="flex items-start gap-2.5">
+          <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <AlertTitle>{tCommon("error")}</AlertTitle>
+            <AlertDescription>
+              <div className="flex flex-col items-start gap-3">
+                <span>{error}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void refreshWorkspace()}
+                >
+                  {tCommon("retry")}
+                </Button>
+              </div>
+            </AlertDescription>
           </div>
-        </AlertDescription>
+        </div>
       </Alert>
     );
   }
@@ -202,7 +211,7 @@ export default function CustomWorkspacePage({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => openAssistant(prompt)}
+                onClick={() => openAgentWithPrompt(prompt)}
               >
                 <ChatBubbleLeftIcon className="size-3.5" aria-hidden />
                 <span>{prompt}</span>
@@ -212,23 +221,30 @@ export default function CustomWorkspacePage({
         </div>
       ) : (
         <WidgetGrid>
-          {page.widgets.map((widget) => (
-            <WidgetRenderer
-              key={widget.id}
-              spec={widget.spec}
-              locale={locale}
-              onRemove={
-                editMode
-                  ? () => {
-                      setPendingRemoveWidget({
-                        id: widget.id,
-                        title: widget.spec.title,
-                      });
-                    }
-                  : undefined
-              }
-            />
-          ))}
+          {(() => {
+            const lastHalfId = getLastOddHalfWidthWidgetId(page.widgets);
+
+            return page.widgets.map((widget) => (
+              <WidgetRenderer
+                key={widget.id}
+                spec={widget.spec}
+                locale={locale}
+                className={
+                  widget.id === lastHalfId ? "lg:col-span-12" : undefined
+                }
+                onRemove={
+                  editMode
+                    ? () => {
+                        setPendingRemoveWidget({
+                          id: widget.id,
+                          title: widget.spec.title,
+                        });
+                      }
+                    : undefined
+                }
+              />
+            ));
+          })()}
         </WidgetGrid>
       )}
 

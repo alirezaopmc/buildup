@@ -140,10 +140,7 @@ function useIsMounted(): boolean {
 }
 
 function shortenAxisLabel(raw: unknown): string {
-  const text = String(raw ?? "")
-    .replace(/^تامین‌کننده\s+/u, "")
-    .replace(/^شرکت\s+/u, "")
-    .trim();
+  const text = String(raw ?? "").trim();
   return text.length > 18 ? `${text.slice(0, 17)}…` : text;
 }
 
@@ -192,7 +189,8 @@ export function BarChartView({
               tickLine={false}
               axisLine={false}
               tickMargin={8}
-              interval={0}
+              minTickGap={8}
+              interval="preserveStartEnd"
               tickFormatter={shortenAxisLabel}
               tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
             />
@@ -439,9 +437,13 @@ export function DonutChartView({
                 />
                 <span className="truncate text-foreground">{slice.label}</span>
               </span>
-              <span className="shrink-0 text-muted-foreground tabular-nums">
-                {formatCompactMetric(slice.value, spec.unit, locale)} (
-                {formatDeltaPercent(share, locale)})
+              <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
+                <span>
+                  {formatCompactMetric(slice.value, spec.unit, locale)}
+                </span>
+                <span className="text-[11px] opacity-80">
+                  ({formatDeltaPercent(share, locale)})
+                </span>
               </span>
             </li>
           );

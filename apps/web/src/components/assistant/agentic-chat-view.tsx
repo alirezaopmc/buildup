@@ -8,6 +8,7 @@ import type {
   Conversation,
   Locale,
   Message,
+  SourceSummary,
   UserLlmSettings,
 } from "@buildup/shared";
 import { ACTIVE_AGENT_RUN_STATUSES } from "@buildup/shared";
@@ -59,7 +60,7 @@ import {
 } from "react";
 
 import { useWorkspace } from "@/components/workspace/workspace-context";
-import { Link } from "@/i18n/navigation";
+import { Link, useRouter } from "@/i18n/navigation";
 import {
   apiClient,
   cancelRun,
@@ -67,12 +68,14 @@ import {
   deleteConversation,
   getRunDetail,
   getRunEventsUrl,
+  getSource,
   listConversationMessages,
   listConversations,
   listRunInterrupts,
   startConversationRun,
 } from "@/lib/api-client";
 import { formatAsOf } from "@/lib/format";
+import { buildSourceConnectPrompt } from "@/lib/source-prompts";
 
 import { InterruptCard } from "./interrupt-card";
 
@@ -131,15 +134,29 @@ function extractMessageText(message: Message): string {
     .join("\n");
 }
 
-function PromptQuerySync({ onPrompt }: { onPrompt: (prompt: string) => void }) {
+function PromptQuerySync({
+  onPrompt,
+  onSourceLaunch,
+}: {
+  onPrompt: (prompt: string) => void;
+  onSourceLaunch: (sourceId: string) => void;
+}) {
   const searchParams = useSearchParams();
   const prompt = searchParams.get("prompt");
+  const sourceId = searchParams.get("sourceId");
+  const autoStart = searchParams.get("autoStart");
 
   useEffect(() => {
     if (prompt?.trim()) {
       onPrompt(prompt.trim());
     }
   }, [onPrompt, prompt]);
+
+  useEffect(() => {
+    if (sourceId?.trim() && autoStart?.trim() === "1") {
+      onSourceLaunch(sourceId.trim());
+    }
+  }, [autoStart, onSourceLaunch, sourceId]);
 
   return null;
 }
@@ -331,7 +348,12 @@ export function AgenticChatView() {
   const isFa = locale === "fa";
   const t = useTranslations("assistant");
   const tCommon = useTranslations("common");
-  const { refreshWorkspace } = useWorkspace();
+  const router = useRouter();
+  const {
+    refreshWorkspace,
+    sources: workspaceSources,
+    setActiveSourceId,
+  } = useWorkspace();
 
   const SendIcon = isFa ? ArrowLeftIcon : ArrowRightIcon;
 
@@ -378,6 +400,12 @@ export function AgenticChatView() {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const seededPromptRef = useRef<string | null>(null);
+  const handledSourceLaunchRef = useRef<string | null>(null);
+  const workspaceSourcesRef = useRef<SourceSummary[]>(workspaceSources);
+
+  useEffect(() => {
+    workspaceSourcesRef.current = workspaceSources;
+  }, [workspaceSources]);
 
   useEffect(() => {
     conversationsRef.current = conversations;
@@ -945,7 +973,10 @@ export function AgenticChatView() {
   }
 
   const sendPrompt = useCallback(
-    async (rawText: string) => {
+    async (
+      rawText: string,
+      options?: { sourceId?: string; title?: string; forceNew?: boolean },
+    ) => {
       const text = rawText.trim();
       if (!text || sending || isActiveRunStatus(activeRun?.status)) return;
 
@@ -960,10 +991,10 @@ export function AgenticChatView() {
       lastSequenceRef.current = 0;
 
       try {
-        let conversationId = selectedId;
+        let conversationId = options?.forceNew ? null : selectedId;
         if (!conversationId) {
           const created = await createConversation({
-            title: text.slice(0, 60),
+            title: options?.title?.slice(0, 60) || text.slice(0, 60),
           });
           setConversations((prev) => [created, ...prev]);
           setSelectedId(created.id);
@@ -972,6 +1003,14 @@ export function AgenticChatView() {
 
         const started = await startConversationRun(conversationId, {
           message: text,
+          ...(options?.sourceId
+            ? {
+                options: {
+                  sourceId: options.sourceId,
+                  browserMode: "autonomous",
+                },
+              }
+            : {}),
         });
         setComposer("");
 
@@ -984,7 +1023,7 @@ export function AgenticChatView() {
                   title:
                     item.title === "New conversation" ||
                     item.title === "گفت‌وگوی جدید"
-                      ? text.slice(0, 60)
+                      ? options?.title?.slice(0, 60) || text.slice(0, 60)
                       : item.title,
                 }
               : item,
@@ -1003,6 +1042,37 @@ export function AgenticChatView() {
       }
     },
     [activeRun?.status, refreshMessages, selectedId, sending, t],
+  );
+
+  const handleSourceLaunchFromUrl = useCallback(
+    (sourceIdParam: string) => {
+      if (handledSourceLaunchRef.current === sourceIdParam) return;
+      handledSourceLaunchRef.current = sourceIdParam;
+
+      void (async () => {
+        let source: SourceSummary | null =
+          workspaceSourcesRef.current.find(
+            (item) => item.id === sourceIdParam,
+          ) ?? null;
+        if (!source) {
+          try {
+            source = await getSource(sourceIdParam);
+          } catch {
+            return;
+          }
+        }
+        setActiveSourceId(source.id);
+        router.replace("/workspace/agent", { scroll: false });
+        const sourceTitle =
+          source.name[locale] || source.name.fa || source.name.en;
+        await sendPrompt(buildSourceConnectPrompt(source, locale), {
+          sourceId: source.id,
+          title: sourceTitle,
+          forceNew: true,
+        });
+      })();
+    },
+    [locale, router, sendPrompt, setActiveSourceId],
   );
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
@@ -1121,7 +1191,10 @@ export function AgenticChatView() {
   return (
     <div className="flex h-full min-h-0 w-full bg-background">
       <Suspense fallback={null}>
-        <PromptQuerySync onPrompt={handlePromptFromUrl} />
+        <PromptQuerySync
+          onPrompt={handlePromptFromUrl}
+          onSourceLaunch={handleSourceLaunchFromUrl}
+        />
       </Suspense>
 
       {/* Desktop Conversation History Rail */}

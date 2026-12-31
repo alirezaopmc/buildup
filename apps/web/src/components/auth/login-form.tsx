@@ -16,9 +16,6 @@ import { type FormEvent, useState } from "react";
 
 import { useRouter } from "@/i18n/navigation";
 
-const DEMO_EMAIL = "manager@buildup.local";
-const SHOW_DEMO_HINT = process.env.NEXT_PUBLIC_DEMO_LOGIN_HINT === "true";
-
 function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
@@ -64,6 +61,7 @@ export function LoginForm() {
     }
 
     setIsSubmitting(true);
+    let succeeded = false;
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
@@ -78,6 +76,7 @@ export function LoginForm() {
       });
 
       if (res.ok) {
+        succeeded = true;
         router.replace("/workspace");
         return;
       }
@@ -90,7 +89,9 @@ export function LoginForm() {
     } catch {
       setFormError(t("networkError"));
     } finally {
-      setIsSubmitting(false);
+      if (!succeeded) {
+        setIsSubmitting(false);
+      }
     }
   }
 
@@ -216,29 +217,6 @@ export function LoginForm() {
               <span>{t("submit")}</span>
             )}
           </Button>
-
-          {SHOW_DEMO_HINT ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span>{t("demoHintLabel")}</span>
-                <code dir="ltr" className="text-foreground">
-                  {DEMO_EMAIL}
-                </code>
-              </div>
-              <Button
-                type="button"
-                variant="link"
-                size="xs"
-                disabled={isSubmitting}
-                onClick={() => {
-                  setEmail(DEMO_EMAIL);
-                  setEmailError(null);
-                }}
-              >
-                {t("demoHintAction")}
-              </Button>
-            </div>
-          ) : null}
         </form>
       </section>
 

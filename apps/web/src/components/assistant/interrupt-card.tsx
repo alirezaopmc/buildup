@@ -16,7 +16,6 @@ import {
   CardDescription,
   CardFooter,
   CardHeader,
-  CardTitle,
   Checkbox,
   Field,
   Input,
@@ -146,6 +145,20 @@ export function InterruptCard({
 
   const busy = submitting || cancelling;
   const isPending = interrupt.status === "pending";
+  const getLocalizedFieldLabel = (field: InterruptField): string => {
+    if (isSecret) {
+      if (field.name === "username" && /^username$/i.test(field.label)) {
+        return t("fieldLabels.username");
+      }
+      if (field.name === "password" && /^password$/i.test(field.label)) {
+        return t("fieldLabels.password");
+      }
+      if (field.name === "otp" && /^one-time code/i.test(field.label)) {
+        return t("fieldLabels.otp");
+      }
+    }
+    return field.label;
+  };
 
   function clearSecretInputs() {
     setFormValues((prev) => {
@@ -183,7 +196,7 @@ export function InterruptCard({
       const raw = formValues[field.name];
       const value = typeof raw === "string" ? raw : "";
       if (field.required && !value.trim()) {
-        setError(t("requiredField", { field: field.label }));
+        setError(t("requiredField", { field: getLocalizedFieldLabel(field) }));
         return;
       }
       if (value.length > 0) {
@@ -257,13 +270,17 @@ export function InterruptCard({
         } else if (field.type === "number") {
           const text = typeof value === "string" ? value.trim() : "";
           if (field.required && !text) {
-            setError(t("requiredField", { field: field.label }));
+            setError(
+              t("requiredField", { field: getLocalizedFieldLabel(field) }),
+            );
             return;
           }
           if (text) {
             const num = Number(text);
             if (!Number.isFinite(num)) {
-              setError(t("invalidNumber", { field: field.label }));
+              setError(
+                t("invalidNumber", { field: getLocalizedFieldLabel(field) }),
+              );
               return;
             }
             response[field.name] = num;
@@ -271,7 +288,9 @@ export function InterruptCard({
         } else {
           const text = typeof value === "string" ? value.trim() : "";
           if (field.required && !text) {
-            setError(t("requiredField", { field: field.label }));
+            setError(
+              t("requiredField", { field: getLocalizedFieldLabel(field) }),
+            );
             return;
           }
           if (text) {
@@ -321,14 +340,19 @@ export function InterruptCard({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {isSecret ? (
-              <LockIcon className="size-4 shrink-0 text-warning" aria-hidden />
+              <LockIcon
+                className="size-4 shrink-0 text-status-warning"
+                aria-hidden
+              />
             ) : (
               <InformationCircleIcon
                 className="size-4 shrink-0 text-primary"
                 aria-hidden
               />
             )}
-            <CardTitle>{interrupt.title}</CardTitle>
+            <h3 className="text-sm font-semibold leading-snug text-foreground">
+              {interrupt.title}
+            </h3>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             <Badge variant="outline">{t(`types.${interrupt.type}`)}</Badge>
@@ -345,10 +369,15 @@ export function InterruptCard({
       <CardContent className="flex flex-col gap-3">
         {interrupt.inputSchema.actionSummary ? (
           <Alert variant="default">
-            <InformationCircleIcon className="size-4" aria-hidden />
-            <AlertDescription>
-              {interrupt.inputSchema.actionSummary}
-            </AlertDescription>
+            <div className="flex items-start gap-2.5">
+              <InformationCircleIcon
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden
+              />
+              <AlertDescription className="min-w-0 flex-1">
+                {interrupt.inputSchema.actionSummary}
+              </AlertDescription>
+            </div>
           </Alert>
         ) : null}
 
@@ -366,9 +395,15 @@ export function InterruptCard({
 
         {isSecret && isPending ? (
           <Alert variant="warning">
-            <LockIcon className="size-4" aria-hidden />
-            <AlertTitle>{t("secretNoticeTitle")}</AlertTitle>
-            <AlertDescription>{t("secretNoticeDescription")}</AlertDescription>
+            <div className="flex items-start gap-2.5">
+              <LockIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <AlertTitle>{t("secretNoticeTitle")}</AlertTitle>
+                <AlertDescription>
+                  {t("secretNoticeDescription")}
+                </AlertDescription>
+              </div>
+            </div>
           </Alert>
         ) : null}
 
@@ -382,21 +417,35 @@ export function InterruptCard({
                   : "warning"
             }
           >
-            {secretResult.outcome === "authentication_success" ? (
-              <CheckIcon className="size-4" aria-hidden />
-            ) : (
-              <AlertTriangleIcon className="size-4" aria-hidden />
-            )}
-            <AlertTitle>{t(`outcomes.${secretResult.outcome}`)}</AlertTitle>
-            <AlertDescription>{secretResult.message}</AlertDescription>
+            <div className="flex items-start gap-2.5">
+              {secretResult.outcome === "authentication_success" ? (
+                <CheckIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+              ) : (
+                <AlertTriangleIcon
+                  className="mt-0.5 size-4 shrink-0"
+                  aria-hidden
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <AlertTitle>{t(`outcomes.${secretResult.outcome}`)}</AlertTitle>
+                <AlertDescription>{secretResult.message}</AlertDescription>
+              </div>
+            </div>
           </Alert>
         ) : null}
 
         {error ? (
           <Alert variant="destructive">
-            <AlertTriangleIcon className="size-4" aria-hidden />
-            <AlertTitle>{t("errorTitle")}</AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
+            <div className="flex items-start gap-2.5">
+              <AlertTriangleIcon
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden
+              />
+              <div className="min-w-0 flex-1">
+                <AlertTitle>{t("errorTitle")}</AlertTitle>
+                <AlertDescription>{error}</AlertDescription>
+              </div>
+            </div>
           </Alert>
         ) : null}
 
@@ -528,7 +577,7 @@ export function InterruptCard({
                   return (
                     <Field
                       key={field.name}
-                      label={field.label}
+                      label={getLocalizedFieldLabel(field)}
                       htmlFor={fieldId}
                       required={field.required}
                     >

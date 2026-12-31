@@ -29,9 +29,18 @@ export interface NavMenuSubItem {
 const itemBaseClass =
   "flex w-full items-center gap-2.5 rounded-e-md border-s-2 px-3 py-2 text-start text-sm font-medium outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
 
+const subItemBaseClass =
+  "flex w-full items-center gap-2 rounded-e-md border-s-2 py-2 pe-3 ps-9 text-start text-sm outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+
 function itemStateClass(active: boolean): string {
   return active
     ? "border-primary bg-primary/10 text-foreground"
+    : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground";
+}
+
+function subItemStateClass(active: boolean): string {
+  return active
+    ? "border-primary bg-primary/10 font-medium text-foreground"
     : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground";
 }
 
@@ -100,6 +109,27 @@ export function NavMenuAction({
   );
 }
 
+export function NavMenuSubAction({
+  label,
+  icon: Icon,
+  onClick,
+}: {
+  label: ReactNode;
+  icon?: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`${subItemBaseClass} cursor-pointer ${subItemStateClass(false)}`}
+    >
+      {Icon ? <Icon className="size-3.5 shrink-0" aria-hidden /> : null}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+    </button>
+  );
+}
+
 export function NavMenuSection({
   label,
   icon: Icon,
@@ -155,7 +185,7 @@ export function NavMenuSection({
                   href={sub.href}
                   onClick={onNavigate}
                   aria-current={sub.active ? "page" : undefined}
-                  className={`flex w-full items-center gap-2 rounded-e-md border-s-2 py-2 pe-3 ps-9 text-start text-sm outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${sub.active ? "border-primary bg-primary/10 font-medium text-foreground" : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground"}`}
+                  className={`${subItemBaseClass} ${subItemStateClass(Boolean(sub.active))}`}
                 >
                   {SubIcon ? (
                     <SubIcon
@@ -173,7 +203,7 @@ export function NavMenuSection({
               </li>
             );
           })}
-          {action ? <li className="mt-1 pe-2 ps-9">{action}</li> : null}
+          {action ? <li>{action}</li> : null}
         </ul>
       </CollapsibleContent>
     </Collapsible>

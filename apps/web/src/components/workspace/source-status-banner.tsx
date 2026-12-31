@@ -7,7 +7,6 @@ import {
   AlertTitle,
   Button,
   Spinner,
-  toast,
 } from "@manovaspace/ui";
 import {
   AlertTriangleIcon,
@@ -18,16 +17,23 @@ import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { formatAsOf } from "@/lib/format";
+import { notifySourceCheckResult } from "@/lib/source-check";
 
 import { useWorkspace } from "./workspace-context";
 
 export function SourceStatusBanner() {
   const locale = useLocale() as Locale;
   const t = useTranslations("sources");
-  const { activeSource, refreshSource, setInspectorOpen } = useWorkspace();
-  const [reconnecting, setReconnecting] = useState(false);
+  const { activeSource, checkSourceConnection, setInspectorOpen } =
+    useWorkspace();
+  const [checking, setChecking] = useState(false);
 
-  if (!activeSource || activeSource.status === "live") {
+  if (
+    !activeSource ||
+    activeSource.status === "live" ||
+    activeSource.status === "configured" ||
+    activeSource.status === "authenticating"
+  ) {
     return null;
   }
 
@@ -44,7 +50,9 @@ export function SourceStatusBanner() {
     : null;
 
   const title = isDegraded
-    ? t("banner.degradedTitle")
+    ? activeSource.status === "needs_reauth"
+      ? t("banner.needsReauthTitle")
+      : t("banner.degradedTitle")
     : t("banner.snapshotTitle");
 
   const description = isDegraded
@@ -61,16 +69,12 @@ export function SourceStatusBanner() {
         })
       : t("banner.snapshotDescriptionNoDate", { source: shortSourceName });
 
-  async function handleReconnect() {
-    if (!activeSource || reconnecting) return;
-    setReconnecting(true);
-    const updated = await refreshSource(activeSource.id);
-    setReconnecting(false);
-    if (updated) {
-      toast({ title: t("reconnectSuccess") });
-    } else {
-      toast({ variant: "destructive", title: t("reconnectError") });
-    }
+  async function handleCheck() {
+    if (!activeSource || checking) return;
+    setChecking(true);
+    const result = await checkSourceConnection(activeSource.id);
+    setChecking(false);
+    notifySourceCheckResult(result, t);
   }
 
   return (
@@ -87,7 +91,20 @@ export function SourceStatusBanner() {
           )}
           <div className="min-w-0">
             <AlertTitle>{title}</AlertTitle>
-            <AlertDescription>{description}</AlertDescription>
+            <AlertDescription>
+              <span>{description}</span>
+              {activeSource.lastError ? (
+                <>
+                  {" "}
+                  <span
+                    dir="auto"
+                    className="break-words [overflow-wrap:anywhere] opacity-90"
+                  >
+                    ({activeSource.lastError})
+                  </span>
+                </>
+              ) : null}
+            </AlertDescription>
           </div>
         </div>
 
@@ -96,15 +113,15 @@ export function SourceStatusBanner() {
             type="button"
             variant="outline"
             size="sm"
-            disabled={reconnecting}
-            onClick={() => void handleReconnect()}
+            disabled={checking}
+            onClick={() => void handleCheck()}
           >
-            {reconnecting ? (
-              <Spinner className="size-3.5" />
+            {checking ? (
+              <Spinner size="sm" decorative />
             ) : (
               <HistoryIcon className="size-3.5" aria-hidden />
             )}
-            <span>{reconnecting ? t("reconnecting") : t("reconnect")}</span>
+            <span>{checking ? t("reconnecting") : t("checkConnection")}</span>
           </Button>
           <Button
             type="button"
