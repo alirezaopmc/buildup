@@ -2,74 +2,104 @@
   "cover": {
     "client": "Manova",
     "project": "Buildup",
-    "manager": "TBD",
+    "manager": "Alireza",
     "date": "31 December 2026",
-    "version": "v0.1.0",
+    "version": "v0.2.0",
     "last_updated": "31 December 2026"
   },
   "summary": {
-    "text": "Draft PRD scaffold awaiting product brief (OQ-product.1). Defines the Bun workspace monorepo (Next.js 16 bilingual web app, NestJS 12 API, shared TypeScript package) and documentation lifecycle."
+    "text": "Read-only business insight and generative UI platform powered by swappable Domain Packs, deterministic TypeScript read-only adapters (starting with Fryto/Falak with cached snapshot fallback), CopilotKit + declarative Zod-validated WidgetSpec JSON, Recharts + @manovaspace/ui, OpenAI-compatible orchestration, and Postgres persistence. Primary demo locale is Persian (fa, RTL) with English (en, LTR) support."
   },
   "definition": {
-    "personas": [],
-    "kpis": [],
-    "problem": "TBD — awaiting product brief (OQ-product.1)."
+    "personas": [
+      "Business Manager — non-technical owner/manager asking natural-language questions and pinning KPI/chart widgets across multiple pages (fa RTL primary, en LTR secondary).",
+      "Integrator / Domain Author — developer or analyst adopting external business web apps via self-contained Domain Packs (manifest.json, context/*.md, read-only adapter.ts)."
+    ],
+    "kpis": [
+      "100% read-only upstream requests (enforced by HTTP allowlist and mutating: false capability schema).",
+      "100% deterministic numeric calculations performed in adapter code (zero LLM arithmetic).",
+      "All hero demo prompts succeed in both live and snapshot fallback modes with explicit dataMode and asOf provenance.",
+      "Generated widgets render cleanly in Persian (RTL) and English (LTR) across 390, 768, and 1440 px viewports."
+    ],
+    "problem": "Business managers rely on operational web applications (logistics, invoicing, transaction/audit systems) whose UIs make cross-entity comparisons, ad-hoc reporting, and trend visualization slow and rigid. Feeding raw HTML or granting write access to LLMs causes hallucinated numbers and unacceptable operational risk."
   },
   "requirements": {
-    "intro": "Foundation shell and API skeleton are scaffolded. Domain requirements will be added once the product brief is approved."
+    "intro": "Foundation shell and API skeleton are scaffolded. Architecture is finalized in docs/architecture.md and ADR-003; flow specs under docs/flows/ must be approved before building new feature UI."
   },
   "stories": {
-    "intro": "Initial shell stories; domain stories pending product brief.",
+    "intro": "Core stories for the 1-day hackathon MVP and Domain Pack model.",
     "roles": [
       {
-        "role": "User",
+        "role": "Business Manager",
         "items": [
-          "View the application in Persian (RTL) by default and switch to English (LTR).",
-          "Switch between light and dark color modes with accessible contrast."
+          "View the application in Persian (RTL) by default and switch to English (LTR) and light/dark color modes.",
+          "Sign in with a demo manager account backed by Postgres sessions and open the pre-built Fryto Overview page.",
+          "Ask natural-language questions in Persian via CopilotKit and receive grounded charts, KPIs, or tables with live/snapshot provenance and asOf timestamps.",
+          "Pin, update, and remove generated widgets across custom multi-page dashboards persisted in Postgres.",
+          "Inspect the active Domain Context drawer (sitemap, read-only capabilities, metric caveats) to verify what the agent knows.",
+          "Receive a clear refusal when asking for capabilities not declared in the active Domain Pack instead of hallucinated answers."
+        ]
+      },
+      {
+        "role": "Integrator / Domain Author",
+        "items": [
+          "Adopt a new business domain (such as a transaction audit system) by adding a Domain Pack folder without modifying core agent orchestration or widget rendering."
         ]
       }
     ]
   },
   "ux_design": {
-    "intro": "Built on @manovaspace/ui and @manovaspace/tokens (Material 3 baseline, Storybook visual truth, ADR-078).",
+    "intro": "Built on @manovaspace/ui and @manovaspace/tokens (Material 3 baseline, ADR-078) paired with tokenized Recharts wrappers.",
     "points": [
-      "Primary locale: fa (RTL) with Vazirmatn typography.",
+      "Primary demo locale: fa (RTL) with Vazirmatn typography.",
       "Secondary locale: en (LTR).",
+      "Product className on @manovaspace/ui controls is layout-only (ADR-078).",
       "Verified at 390, 768, and 1440 px viewports.",
-      "Loading, empty, error, and success states required for every async surface."
+      "Loading, empty, error, success, and snapshot-fallback provenance states required for every data widget."
     ]
   },
   "scope": {
-    "intro": "Draft v1 MVP scope.",
+    "intro": "v1 MVP scope — 1-day hackathon build targeting Fryto (Falak).",
     "in_scope": [
-      "Bilingual Next.js 16 app shell in apps/web (fa default RTL, en LTR).",
-      "DTCG brand token theming with SSR injection and light/dark switching.",
-      "NestJS 12 API skeleton in apps/api (/api, /api/health) and shared contracts in packages/shared.",
-      "Live dev server hosted on https://buildup.demo.manova.space via Caddy."
+      "Bilingual Next.js 16 app shell in apps/web (fa default RTL, en LTR) with DTCG brand token theming.",
+      "NestJS 12 API skeleton in apps/api (/api, /api/health) and shared Zod/TypeScript contracts in packages/shared.",
+      "Simple demo manager login backed by Postgres sessions.",
+      "Domain Pack loader, deterministic manifest (sitemap + capabilities + semantics), and progressive disclosure read_domain_doc tool.",
+      "Strictly read-only Fryto (Falak) authenticated HTTP adapter with cached snapshot fallback (dataMode: live | snapshot).",
+      "OpenAI / OpenAI-compatible agent orchestrator emitting Zod-validated declarative WidgetSpec JSON.",
+      "Multi-page manager workspace with CopilotKit assistant, tokenized Recharts + @manovaspace/ui widget registry, and Domain Context inspector drawer."
     ],
     "out_of_scope": [
+      "Any mutating / write-back action against target applications.",
+      "Automated generic site crawler or LLM-assisted onboarding pipeline (v1 uses hardcoded Fryto Domain Pack).",
+      "Multi-tenant secret vault, phone_otp async challenge UI, OAuth2/SSO, and Playwright Tier 3 browser automation.",
+      "Arbitrary LLM-generated React/JSX code execution.",
       "Native mobile applications.",
-      "Unapproved domain features prior to PRD and flow spec sign-off."
+      "Freeform drag-and-drop grid builder, scheduled report exports, and multi-user RBAC sharing."
     ]
   },
   "technical_requirements": {
-    "intro": "Bun workspace monorepo aligned with Manova frontend conventions (ADR-001, ADR-002).",
+    "intro": "Bun workspace monorepo aligned with ADR-001, ADR-002, and ADR-003.",
     "items": [
       "Workspaces: apps/web (@buildup/web), apps/api (@buildup/api), packages/shared (@buildup/shared).",
-      "Web: Next.js 16.4.6 (App Router, standalone), React 19.3.1, TypeScript, next-intl.",
+      "Web: Next.js 16.4.6 (App Router, standalone), React 19.3.1, TypeScript, next-intl, CopilotKit, Recharts.",
       "API: NestJS 12 (type: module) with /api prefix, CORS_ORIGINS, bound to 127.0.0.1:10076.",
-      "Bun 1.4.5 package manager with single root bun.lock.",
-      "Biome lint/format, tsc typecheck across workspaces, and bun scripts/check-docs.mjs.",
-      "Dev ports: 10075 (web, 172.18.0.1 for Caddy) and 10076 (api, 127.0.0.1)."
+      "Shared: Zod schemas and TypeScript contracts for SourceManifest, CapabilityDefinition, WidgetSpec, DashboardPage, and API DTOs.",
+      "Persistence: Postgres (DATABASE_URL) with Drizzle ORM (DEC-data.1).",
+      "LLM: OpenAI / OpenAI-compatible API configured via OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_MODEL.",
+      "Read-only enforcement: HTTP method allowlist, mutating: z.literal(false) capability schema, read-only UI.",
+      "Bun 1.4.5 package manager with single root bun.lock; Biome lint/format, tsc typecheck, and bun scripts/check-docs.mjs."
     ]
   },
   "dependencies": {
-    "intro": "Core runtime and infrastructure dependencies.",
+    "intro": "Current and planned MVP dependencies and external services.",
     "items": [
       "@manovaspace/ui (^1.26.0)",
       "@manovaspace/tokens (^2.2.0)",
       "next-intl (^4.17.5)",
       "@nestjs/common, @nestjs/core, @nestjs/platform-express (^12.0.0)",
+      "Planned: zod, CopilotKit packages, recharts, OpenAI SDK, Postgres driver + Drizzle ORM",
+      "External services: Postgres instance, OpenAI-compatible LLM endpoint, Fryto target app (https://fryto.falak.demo.manova.space/)",
       "Caddy TLS edge on Manova dev VPS (buildup.demo.manova.space)"
     ]
   },
@@ -77,9 +107,9 @@
     "intro": "Phase overview; see docs/product/milestones.md.",
     "milestones": [
       "M0 — Foundation & Dev Environment",
-      "M1 — Product Definition & Specs",
-      "M2 — Core MVP Slices",
-      "M3 — Hardening & Launch"
+      "M1 — Architecture, Fryto Discovery & Contracts",
+      "M2 — Hackathon MVP Build (Fryto Live/Snapshot + CopilotKit + Multi-Page Workspace)",
+      "M3 — Generalized Connectors, Automated Discovery & Production Hardening"
     ]
   },
   "modules": [
@@ -96,7 +126,27 @@
     {
       "id": "shared",
       "name": "Shared Contracts",
-      "description": "Workspace package holding shared constants and TypeScript response contracts."
+      "description": "Workspace package holding shared Zod schemas, manifest/widget contracts, and API DTOs."
+    },
+    {
+      "id": "auth",
+      "name": "Manager Auth",
+      "description": "Simple demo manager login and server-side Postgres sessions."
+    },
+    {
+      "id": "sources",
+      "name": "Sources & Domain Packs",
+      "description": "Pluggable Domain Pack loader, deterministic manifests, read_domain_doc tool, and strictly read-only source adapters with snapshot fallback."
+    },
+    {
+      "id": "agent",
+      "name": "Insight Agent",
+      "description": "OpenAI-compatible tool-calling orchestrator producing Zod-validated declarative WidgetSpec JSON."
+    },
+    {
+      "id": "dashboards",
+      "name": "Dashboards & Generative UI",
+      "description": "Multi-page workspace, CopilotKit assistant panel, tokenized Recharts + @manovaspace/ui widget registry, and Domain Context inspector."
     }
   ],
   "features": [
@@ -133,18 +183,69 @@
       "description": "Serve service info at GET /api and health status at GET /api/health using shared types from @buildup/shared.",
       "priority": "P0",
       "user_flows": []
+    },
+    {
+      "id": "F-buildup.auth.001",
+      "module_id": "auth",
+      "title": "Demo manager login & Postgres sessions",
+      "description": "Authenticate a seeded demo manager account with HTTP-only server-side sessions persisted in Postgres.",
+      "priority": "P0",
+      "user_flows": []
+    },
+    {
+      "id": "F-buildup.sources.001",
+      "module_id": "sources",
+      "title": "Domain Pack loader & deterministic manifest",
+      "description": "Load Domain Pack manifests (sitemap, read-only capability catalog, semantic docs) and expose progressive-disclosure read_domain_doc tool.",
+      "priority": "P0",
+      "user_flows": []
+    },
+    {
+      "id": "F-buildup.sources.002",
+      "module_id": "sources",
+      "title": "Fryto read-only HTTP adapter with snapshot fallback",
+      "description": "Authenticate via runtime env vars to Fryto JSON APIs for strictly read-only queries with deterministic TypeScript math and cached snapshot fallback.",
+      "priority": "P0",
+      "user_flows": []
+    },
+    {
+      "id": "F-buildup.agent.001",
+      "module_id": "agent",
+      "title": "OpenAI-compatible agent orchestrator & WidgetSpec validator",
+      "description": "Route manager prompts through read-only pack tools, enforce zero LLM arithmetic, and return Zod-validated declarative WidgetSpec JSON.",
+      "priority": "P0",
+      "user_flows": []
+    },
+    {
+      "id": "F-buildup.dashboards.001",
+      "module_id": "dashboards",
+      "title": "Multi-page workspace, CopilotKit & widget registry",
+      "description": "Provide pre-built Overview plus custom Postgres-persisted pages, CopilotKit assistant panel, and tokenized Recharts + @manovaspace/ui widget renderers.",
+      "priority": "P0",
+      "user_flows": []
+    },
+    {
+      "id": "F-buildup.dashboards.002",
+      "module_id": "dashboards",
+      "title": "Domain Context inspector drawer",
+      "description": "Display active source status (live/snapshot), sitemap routes, read-only capabilities, and markdown context docs for transparency.",
+      "priority": "P1",
+      "user_flows": []
     }
   ],
   "risks": [
-    "Public dev URL exposes development builds without SSO and receives automated probes; mitigated with X-Robots-Tag: noindex, nofollow.",
-    "Missing product brief delays domain architecture decisions (OQ-product.1).",
-    "NestJS API departs from Manova default Go backend standard (ADR-072); revisit in OQ-arch.1 if Orbit gRPC integration is needed."
+    "Live Fryto login or API outage during hackathon demo; mitigated with cached snapshot fallback stamped with dataMode: snapshot and asOf.",
+    "LLM hallucinates numbers or emits invalid widget config; mitigated with deterministic adapter aggregations and Zod validation.",
+    "Recharts RTL axis and tooltip quirks in Persian (fa); mitigated by tokenized RTL/LTR wrapper testing across 390/768/1440 px.",
+    "Demo credentials accidentally committed to public repo; mitigated by runtime env-only configuration.",
+    "Public dev URL exposes development builds without SSO prior to auth UI shipping; mitigated with X-Robots-Tag: noindex, nofollow and F-buildup.auth.001.",
+    "NestJS API departs from Manova default Go backend standard (ADR-072); revisit in OQ-arch.1 post-hackathon."
   ],
   "open_questions": [
-    "OQ-product.1: Product brief, personas, and core MVP modules.",
-    "OQ-arch.1: Persistence/database, OpenAPI contract, and Go vs NestJS alignment.",
-    "OQ-auth.1: Authentication and tenancy requirements.",
-    "OQ-brand.1: Primary brand color, logo, and Persian/English copy.",
+    "OQ-arch.1: Finalize Caddy /api proxy routing and long-term Go vs NestJS alignment (Drizzle ORM confirmed).",
+    "OQ-sources.1: Confirm Fryto read-only API endpoints, response schemas, and the 5 hero manager demo prompts.",
+    "OQ-llm.1: Select exact OpenAI-compatible base URL and model ID for the hackathon runtime.",
+    "OQ-brand.1: Primary brand color, logo, and final Persian/English copy.",
     "OQ-infra.1: License (MIT vs proprietary), CODEOWNERS, and permanent port/Caddy registration."
   ]
 }

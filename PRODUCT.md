@@ -1,15 +1,17 @@
 # Buildup
 
-> Status: **Draft — awaiting product brief** (`OQ-product.1`).
+> Status: **Active — hackathon MVP architecture finalized** (see [docs/architecture.md](docs/architecture.md)).
 
 ## Summary
 
-_TBD — replace with a 2–3 sentence summary of what Buildup is, who uses it, and the core problem it solves._
+Buildup is a **read-only business insight and generative UI platform** for business managers. It connects to external business web applications through pluggable **Domain Packs** (sitemap, compact domain context docs, and deterministic read-only adapters), enforces strictly non-mutating access, and lets managers build and customize multi-page visual dashboards using natural-language prompts via CopilotKit and declarative widget specs.
+
+The first target integration (1-day hackathon MVP) is **Fryto (Falak)** at `https://fryto.falak.demo.manova.space/` (restaurant logistics and transactions), demonstrated primarily in **Persian (`fa`, RTL)** while retaining bilingual **English (`en`, LTR)** support.
 
 ## Target users
 
-- _TBD — primary persona_
-- _TBD — secondary persona_
+- **Business Manager (Primary):** Non-technical owner or operations manager who wants fast, trustworthy insights, comparisons, and customizable KPI/chart pages without writing SQL or navigating complex back-office screens.
+- **Integrator / Domain Author (Secondary):** Developer or analyst who adopts a new external web application by authoring or reviewing its Domain Pack (`manifest.json`, `context/*.md`, and read-only `adapter.ts`).
 
 ## Environments & services
 
@@ -17,7 +19,9 @@ _TBD — replace with a 2–3 sentence summary of what Buildup is, who uses it, 
 | --- | --- | --- | --- |
 | Web (`@buildup/web`) | Local loopback | `http://127.0.0.1:10075` | Local development (`bun run dev:web:local`) |
 | Web (`@buildup/web`) | Shared dev server | `https://buildup.demo.manova.space` | Live development hosted on VPS (`bun run dev` / `dev:web`) |
-| API (`@buildup/api`) | Local / dev VPS | `http://127.0.0.1:10076/api` | NestJS backend API (`GET /api`, `GET /api/health`) |
+| API (`@buildup/api`) | Local / dev VPS | `http://127.0.0.1:10076/api` | NestJS backend API (`GET /api`, `GET /api/health`, `/api/*`) |
+| Database | Local / dev VPS | _Configured via `DATABASE_URL`_ | Postgres persistence for auth, sources, snapshots, pages/widgets, chat |
+| Target source (MVP) | External demo | `https://fryto.falak.demo.manova.space/` | First read-only Domain Pack (`fryto`) with snapshot fallback |
 | Production | _TBD_ | _TBD_ | Production deployment |
 
 ## Traceability ID scheme
@@ -36,6 +40,7 @@ Never renumber an ID after it appears in code, tests, release notes, or QA recor
 
 | Layer | File |
 | --- | --- |
+| System architecture | [docs/architecture.md](docs/architecture.md) |
 | Docs & spec lifecycle | [docs/README.md](docs/README.md) |
 | Contributing guide | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Changelog | [CHANGELOG.md](CHANGELOG.md) |
