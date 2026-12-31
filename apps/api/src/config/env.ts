@@ -40,6 +40,14 @@ const EnvSchema = z.object({
   JWT_AUDIENCE: z.string().min(1).default("buildup-client"),
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+  REDIS_URL: z.string().min(1).default("redis://127.0.0.1:6379"),
+  OPENAI_BASE_URL: z.string().optional(),
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_MODEL: z.string().optional(),
+  LLM_MODE: z.enum(["auto", "openai", "mock"]).default("auto"),
+  INTERNAL_WORKER_SECRET: z.string().optional(),
+  OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(500),
+  OUTBOX_DISABLED: z.string().optional(),
   DEMO_MANAGER_USERNAME: z.string().optional(),
   DEMO_MANAGER_EMAIL: z.string().optional(),
   DEMO_MANAGER_PASSWORD: z.string().optional(),
@@ -58,6 +66,14 @@ export interface AppConfig {
   jwtAudience: string;
   authRateLimitWindowMs: number;
   authRateLimitMax: number;
+  redisUrl: string;
+  openaiBaseUrl?: string;
+  openaiApiKey?: string;
+  openaiModel?: string;
+  llmMode: "auto" | "openai" | "mock";
+  internalWorkerSecret?: string;
+  outboxPollIntervalMs: number;
+  outboxDisabled: boolean;
   demoManagerUsername?: string;
   demoManagerEmail?: string;
   demoManagerPassword?: string;
@@ -132,6 +148,14 @@ export function loadEnv(): AppConfig {
     jwtAudience: data.JWT_AUDIENCE,
     authRateLimitWindowMs: data.AUTH_RATE_LIMIT_WINDOW_MS,
     authRateLimitMax: data.AUTH_RATE_LIMIT_MAX,
+    redisUrl: data.REDIS_URL,
+    openaiBaseUrl: data.OPENAI_BASE_URL,
+    openaiApiKey: data.OPENAI_API_KEY,
+    openaiModel: data.OPENAI_MODEL,
+    llmMode: data.LLM_MODE,
+    internalWorkerSecret: data.INTERNAL_WORKER_SECRET,
+    outboxPollIntervalMs: data.OUTBOX_POLL_INTERVAL_MS,
+    outboxDisabled: data.OUTBOX_DISABLED === "true",
     demoManagerUsername: data.DEMO_MANAGER_USERNAME,
     demoManagerEmail: data.DEMO_MANAGER_EMAIL,
     demoManagerPassword: data.DEMO_MANAGER_PASSWORD,

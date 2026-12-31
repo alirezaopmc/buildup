@@ -36,6 +36,8 @@ export function setupApiDocs(app: INestApplication): void {
     )
     .addTag("System", "Service metadata and health checks")
     .addTag("Auth", "JWT Bearer authentication, profile, and sessions")
+    .addTag("Conversations", "Durable conversations and agent run queuing")
+    .addTag("Runs", "Agent run status, cancellation, and AG-UI SSE replay")
     .addTag("Admin", "Role-protected administrative endpoints")
     .build();
 

@@ -15,6 +15,8 @@ export interface HealthResponse {
   uptimeSeconds: number;
 }
 
+export * from "./agent.js";
 export * from "./api.js";
 export * from "./domain-pack.js";
+export * from "./events.js";
 export * from "./widget-spec.js";

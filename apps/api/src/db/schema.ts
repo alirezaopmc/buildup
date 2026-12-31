@@ -1,3 +1,5 @@
+import type { MessageContentPart, StartRunOptions } from "@buildup/shared";
+import { sql } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -6,6 +8,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
@@ -76,7 +79,181 @@ export const authAuditLogs = pgTable(
   ],
 );
 
+// --- Phase 1: Agent Foundation ---
+
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: varchar("title", { length: 200 }).notNull(),
+    status: varchar("status", { length: 24 }).notNull().default("active"),
+    activeRunId: uuid("active_run_id"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("conversations_user_updated_idx").on(table.userId, table.updatedAt),
+  ],
+);
+
+export const messages = pgTable(
+  "messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    role: varchar("role", { length: 24 }).notNull(),
+    content: jsonb("content").$type<MessageContentPart[]>().notNull(),
+    runId: uuid("run_id"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("messages_conversation_created_idx").on(
+      table.conversationId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const agentRuns = pgTable(
+  "agent_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    graphThreadId: varchar("graph_thread_id", { length: 128 }).notNull(),
+    status: varchar("status", { length: 32 }).notNull().default("queued"),
+    options: jsonb("options").$type<StartRunOptions | null>(),
+    leaseOwner: varchar("lease_owner", { length: 128 }),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+    cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    error: jsonb("error").$type<Record<string, unknown> | null>(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("agent_runs_one_active_per_conversation_idx")
+      .on(table.conversationId)
+      .where(
+        sql`${table.status} IN ('queued', 'running', 'waiting_for_user', 'waiting_for_approval', 'waiting_for_browser', 'resuming')`,
+      ),
+    index("agent_runs_user_created_idx").on(table.userId, table.createdAt),
+    index("agent_runs_conversation_created_idx").on(
+      table.conversationId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const toolExecutions = pgTable(
+  "tool_executions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: "cascade" }),
+    toolName: varchar("tool_name", { length: 128 }).notNull(),
+    toolSource: varchar("tool_source", { length: 24 }).notNull(),
+    idempotencyKey: varchar("idempotency_key", { length: 255 })
+      .notNull()
+      .unique(),
+    input: jsonb("input").$type<Record<string, unknown> | null>(),
+    output: jsonb("output").$type<Record<string, unknown> | null>(),
+    status: varchar("status", { length: 24 }).notNull().default("pending"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    error: jsonb("error").$type<Record<string, unknown> | null>(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("tool_executions_run_created_idx").on(table.runId, table.createdAt),
+  ],
+);
+
+export const agentEvents = pgTable(
+  "agent_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: "cascade" }),
+    sequence: integer("sequence").notNull(),
+    eventType: varchar("event_type", { length: 64 }).notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("agent_events_run_sequence_idx").on(
+      table.runId,
+      table.sequence,
+    ),
+    index("agent_events_conversation_created_idx").on(
+      table.conversationId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const outboxEvents = pgTable(
+  "outbox_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    eventType: varchar("event_type", { length: 64 }).notNull(),
+    aggregateType: varchar("aggregate_type", { length: 64 }).notNull(),
+    aggregateId: uuid("aggregate_id").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    status: varchar("status", { length: 24 }).notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    availableAt: timestamp("available_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("outbox_events_status_available_idx").on(
+      table.status,
+      table.availableAt,
+    ),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type RefreshTokenRow = typeof refreshTokens.$inferSelect;
 export type AuthAuditLogRow = typeof authAuditLogs.$inferSelect;
+export type ConversationRow = typeof conversations.$inferSelect;
+export type MessageRow = typeof messages.$inferSelect;
+export type AgentRunRow = typeof agentRuns.$inferSelect;
+export type ToolExecutionRow = typeof toolExecutions.$inferSelect;
+export type AgentEventRow = typeof agentEvents.$inferSelect;
+export type OutboxEventRow = typeof outboxEvents.$inferSelect;

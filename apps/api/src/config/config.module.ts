@@ -49,6 +49,38 @@ export class AppConfigService {
   get authRateLimitMax(): number {
     return this.config.authRateLimitMax;
   }
+
+  get redisUrl(): string {
+    return this.config.redisUrl;
+  }
+
+  get openaiBaseUrl(): string | undefined {
+    return this.config.openaiBaseUrl;
+  }
+
+  get openaiApiKey(): string | undefined {
+    return this.config.openaiApiKey;
+  }
+
+  get openaiModel(): string | undefined {
+    return this.config.openaiModel;
+  }
+
+  get llmMode(): "auto" | "openai" | "mock" {
+    return this.config.llmMode;
+  }
+
+  get internalWorkerSecret(): string | undefined {
+    return this.config.internalWorkerSecret;
+  }
+
+  get outboxPollIntervalMs(): number {
+    return this.config.outboxPollIntervalMs;
+  }
+
+  get outboxDisabled(): boolean {
+    return this.config.outboxDisabled;
+  }
 }
 
 @Global()

@@ -1,0 +1,106 @@
+import {
+  type AgentEventRecord,
+  type AgentRunJobPayload,
+  QUEUE_NAMES,
+  runCancelChannel,
+  runEventChannel,
+} from "@buildup/shared";
+import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
+import { Queue } from "bullmq";
+import { Redis } from "ioredis";
+
+import { AppConfigService } from "../config/config.module.js";
+
+@Injectable()
+export class QueueService implements OnModuleDestroy {
+  private readonly logger = new Logger(QueueService.name);
+  private readonly publisher: Redis;
+  private readonly queueConnection: Redis;
+  private readonly agentRunsQueue: Queue<AgentRunJobPayload>;
+
+  constructor(private readonly configService: AppConfigService) {
+    const redisUrl = configService.redisUrl;
+    this.publisher = new Redis(redisUrl, {
+      maxRetriesPerRequest: 3,
+      enableReadyCheck: true,
+    });
+    this.queueConnection = new Redis(redisUrl, {
+      maxRetriesPerRequest: null,
+    });
+
+    this.publisher.on("error", (err: Error) => {
+      this.logger.error(`Redis publisher error: ${err.message}`);
+    });
+    this.queueConnection.on("error", (err: Error) => {
+      this.logger.error(`Redis queue connection error: ${err.message}`);
+    });
+
+    this.agentRunsQueue = new Queue<AgentRunJobPayload>(
+      QUEUE_NAMES.AGENT_RUNS,
+      {
+        connection: this.queueConnection,
+        defaultJobOptions: {
+          attempts: 3,
+          backoff: {
+            type: "exponential",
+            delay: 1_000,
+          },
+          removeOnComplete: 500,
+          removeOnFail: 1_000,
+        },
+      },
+    );
+  }
+
+  async enqueueAgentRun(
+    payload: AgentRunJobPayload,
+    jobId: string,
+  ): Promise<void> {
+    await this.agentRunsQueue.add(payload.kind, payload, { jobId });
+  }
+
+  async publishRunEvent(runId: string, event: AgentEventRecord): Promise<void> {
+    try {
+      await this.publisher.publish(
+        runEventChannel(runId),
+        JSON.stringify(event),
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Failed to publish run event ${event.id} to Redis: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  async publishRunCancel(runId: string): Promise<void> {
+    await this.publisher.publish(
+      runCancelChannel(runId),
+      JSON.stringify({ runId, timestamp: new Date().toISOString() }),
+    );
+  }
+
+  createSubscriber(): Redis {
+    const sub = new Redis(this.configService.redisUrl, {
+      maxRetriesPerRequest: 3,
+    });
+    sub.on("error", (err: Error) => {
+      this.logger.warn(`Redis subscriber error: ${err.message}`);
+    });
+    return sub;
+  }
+
+  async ping(): Promise<boolean> {
+    try {
+      const pong = await this.publisher.ping();
+      return pong === "PONG";
+    } catch {
+      return false;
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.agentRunsQueue.close();
+    this.queueConnection.disconnect();
+    this.publisher.disconnect();
+  }
+}

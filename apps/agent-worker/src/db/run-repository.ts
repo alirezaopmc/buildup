@@ -1,0 +1,466 @@
+import {
+  type AgentEventRecord,
+  type AgentEventType,
+  type MessageContentPart,
+  redactRecord,
+  runEventChannel,
+  type ToolSource,
+} from "@buildup/shared";
+import { Redis } from "ioredis";
+import pg from "pg";
+
+const { Pool } = pg;
+
+export interface LeasedRunRow {
+  id: string;
+  conversation_id: string;
+  user_id: string;
+  graph_thread_id: string;
+  status: string;
+  options: Record<string, unknown> | null;
+  cancel_requested_at: Date | null;
+}
+
+export interface HistoryMessageRow {
+  id: string;
+  role: "user" | "assistant" | "system" | "tool";
+  content: MessageContentPart[];
+  created_at: Date;
+}
+
+export interface BeginToolResult {
+  executionId: string;
+  alreadyCompleted: boolean;
+  output: Record<string, unknown> | null;
+}
+
+export class RunRepository {
+  readonly pool: pg.Pool;
+  private readonly publisher: Redis;
+
+  constructor(databaseUrl: string, redisUrl: string) {
+    this.pool = new Pool({
+      connectionString: databaseUrl,
+      max: 10,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 5_000,
+    });
+    this.publisher = new Redis(redisUrl, {
+      maxRetriesPerRequest: 3,
+      enableReadyCheck: true,
+    });
+  }
+
+  async acquireRunLease(
+    runId: string,
+    workerId: string,
+    leaseTtlMs: number,
+  ): Promise<LeasedRunRow | null> {
+    const res = await this.pool.query<LeasedRunRow>(
+      `
+        UPDATE agent_runs
+        SET status = 'running',
+            lease_owner = $2,
+            lease_expires_at = NOW() + ($3::int * INTERVAL '1 millisecond'),
+            started_at = COALESCE(started_at, NOW()),
+            updated_at = NOW()
+        WHERE id = $1
+          AND status IN ('queued', 'resuming')
+          AND cancel_requested_at IS NULL
+          AND (lease_owner IS NULL OR lease_expires_at < NOW())
+        RETURNING id, conversation_id, user_id, graph_thread_id, status, options, cancel_requested_at
+      `,
+      [runId, workerId, leaseTtlMs],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async renewRunLease(
+    runId: string,
+    workerId: string,
+    leaseTtlMs: number,
+  ): Promise<boolean> {
+    const res = await this.pool.query(
+      `
+        UPDATE agent_runs
+        SET lease_expires_at = NOW() + ($3::int * INTERVAL '1 millisecond'),
+            updated_at = NOW()
+        WHERE id = $1 AND lease_owner = $2
+      `,
+      [runId, workerId, leaseTtlMs],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async releaseRunLease(runId: string, workerId: string): Promise<void> {
+    await this.pool.query(
+      `
+        UPDATE agent_runs
+        SET lease_owner = NULL,
+            lease_expires_at = NULL,
+            updated_at = NOW()
+        WHERE id = $1 AND lease_owner = $2
+      `,
+      [runId, workerId],
+    );
+  }
+
+  async isCancelRequested(runId: string): Promise<boolean> {
+    const res = await this.pool.query<{
+      cancel_requested_at: Date | null;
+      status: string;
+    }>("SELECT cancel_requested_at, status FROM agent_runs WHERE id = $1", [
+      runId,
+    ]);
+    const row = res.rows[0];
+    if (!row) {
+      return true;
+    }
+    return row.cancel_requested_at !== null || row.status === "cancelled";
+  }
+
+  async loadConversationHistory(
+    conversationId: string,
+    limit = 40,
+  ): Promise<HistoryMessageRow[]> {
+    const res = await this.pool.query<HistoryMessageRow>(
+      `
+        SELECT id, role, content, created_at
+        FROM (
+          SELECT id, role, content, created_at
+          FROM messages
+          WHERE conversation_id = $1
+          ORDER BY created_at DESC
+          LIMIT $2
+        ) recent
+        ORDER BY created_at ASC
+      `,
+      [conversationId, limit],
+    );
+    return res.rows;
+  }
+
+  async appendEvent(
+    conversationId: string,
+    runId: string,
+    eventType: AgentEventType,
+    payload: Record<string, unknown>,
+  ): Promise<AgentEventRecord> {
+    const safePayload = redactRecord(payload);
+    const client = await this.pool.connect();
+    let inserted: AgentEventRecord;
+
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [runId]);
+      const seqRes = await client.query<{ next_seq: number }>(
+        "SELECT COALESCE(MAX(sequence), 0) + 1 AS next_seq FROM agent_events WHERE run_id = $1",
+        [runId],
+      );
+      const nextSequence = Number(seqRes.rows[0]?.next_seq ?? 1);
+      const insertRes = await client.query<{
+        id: string;
+        conversation_id: string;
+        run_id: string;
+        sequence: number;
+        event_type: string;
+        payload: Record<string, unknown>;
+        created_at: Date;
+      }>(
+        `
+          INSERT INTO agent_events (conversation_id, run_id, sequence, event_type, payload)
+          VALUES ($1, $2, $3, $4, $5::jsonb)
+          RETURNING id, conversation_id, run_id, sequence, event_type, payload, created_at
+        `,
+        [
+          conversationId,
+          runId,
+          nextSequence,
+          eventType,
+          JSON.stringify(safePayload),
+        ],
+      );
+      await client.query("COMMIT");
+
+      const row = insertRes.rows[0];
+      if (!row) {
+        throw new Error("Failed to insert agent event");
+      }
+      inserted = {
+        id: row.id,
+        conversationId: row.conversation_id,
+        runId: row.run_id,
+        sequence: row.sequence,
+        eventType: row.event_type as AgentEventType,
+        payload: row.payload,
+        createdAt:
+          row.created_at instanceof Date
+            ? row.created_at.toISOString()
+            : String(row.created_at),
+      };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    await this.publisher
+      .publish(runEventChannel(runId), JSON.stringify(inserted))
+      .catch(() => undefined);
+    return inserted;
+  }
+
+  async findOrBeginToolExecution(params: {
+    runId: string;
+    toolName: string;
+    toolSource: ToolSource;
+    idempotencyKey: string;
+    input: Record<string, unknown>;
+  }): Promise<BeginToolResult> {
+    const safeInput = redactRecord(params.input);
+
+    const existing = await this.pool.query<{
+      id: string;
+      status: string;
+      output: Record<string, unknown> | null;
+    }>(
+      "SELECT id, status, output FROM tool_executions WHERE idempotency_key = $1",
+      [params.idempotencyKey],
+    );
+
+    const row = existing.rows[0];
+    if (row) {
+      if (row.status === "completed") {
+        return {
+          executionId: row.id,
+          alreadyCompleted: true,
+          output: row.output,
+        };
+      }
+      await this.pool.query(
+        `
+          UPDATE tool_executions
+          SET status = 'running',
+              started_at = NOW(),
+              error = NULL
+          WHERE id = $1
+        `,
+        [row.id],
+      );
+      return { executionId: row.id, alreadyCompleted: false, output: null };
+    }
+
+    const inserted = await this.pool.query<{ id: string }>(
+      `
+        INSERT INTO tool_executions (run_id, tool_name, tool_source, idempotency_key, input, status, started_at)
+        VALUES ($1, $2, $3, $4, $5::jsonb, 'running', NOW())
+        ON CONFLICT (idempotency_key) DO UPDATE
+        SET status = CASE WHEN tool_executions.status = 'completed' THEN tool_executions.status ELSE 'running' END
+        RETURNING id
+      `,
+      [
+        params.runId,
+        params.toolName,
+        params.toolSource,
+        params.idempotencyKey,
+        JSON.stringify(safeInput),
+      ],
+    );
+
+    const insertedId = inserted.rows[0]?.id;
+    if (!insertedId) {
+      throw new Error("Failed to insert tool execution record");
+    }
+
+    const recheck = await this.pool.query<{
+      status: string;
+      output: Record<string, unknown> | null;
+    }>("SELECT status, output FROM tool_executions WHERE id = $1", [
+      insertedId,
+    ]);
+    if (recheck.rows[0]?.status === "completed") {
+      return {
+        executionId: insertedId,
+        alreadyCompleted: true,
+        output: recheck.rows[0].output,
+      };
+    }
+
+    return { executionId: insertedId, alreadyCompleted: false, output: null };
+  }
+
+  async completeToolExecution(
+    executionId: string,
+    output: Record<string, unknown>,
+  ): Promise<void> {
+    await this.pool.query(
+      `
+        UPDATE tool_executions
+        SET status = 'completed',
+            output = $2::jsonb,
+            completed_at = NOW()
+        WHERE id = $1
+      `,
+      [executionId, JSON.stringify(redactRecord(output))],
+    );
+  }
+
+  async failToolExecution(
+    executionId: string,
+    error: Record<string, unknown>,
+  ): Promise<void> {
+    await this.pool.query(
+      `
+        UPDATE tool_executions
+        SET status = 'failed',
+            error = $2::jsonb,
+            completed_at = NOW()
+        WHERE id = $1
+      `,
+      [executionId, JSON.stringify(redactRecord(error))],
+    );
+  }
+
+  async saveAssistantMessage(
+    conversationId: string,
+    runId: string,
+    text: string,
+  ): Promise<string> {
+    const content: MessageContentPart[] = [{ type: "text", text }];
+    const res = await this.pool.query<{ id: string }>(
+      `
+        INSERT INTO messages (conversation_id, role, content, run_id)
+        VALUES ($1, 'assistant', $2::jsonb, $3)
+        RETURNING id
+      `,
+      [conversationId, JSON.stringify(content), runId],
+    );
+    const id = res.rows[0]?.id;
+    if (!id) {
+      throw new Error("Failed to save assistant message");
+    }
+    return id;
+  }
+
+  async markRunCompleted(
+    conversationId: string,
+    runId: string,
+    workerId: string,
+  ): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `
+          UPDATE agent_runs
+          SET status = 'completed',
+              completed_at = NOW(),
+              lease_owner = NULL,
+              lease_expires_at = NULL,
+              updated_at = NOW()
+          WHERE id = $1 AND lease_owner = $2
+        `,
+        [runId, workerId],
+      );
+      await client.query(
+        `
+          UPDATE conversations
+          SET active_run_id = NULL,
+              updated_at = NOW()
+          WHERE id = $1 AND active_run_id = $2
+        `,
+        [conversationId, runId],
+      );
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async markRunCancelled(
+    conversationId: string,
+    runId: string,
+    workerId: string,
+  ): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `
+          UPDATE agent_runs
+          SET status = 'cancelled',
+              completed_at = NOW(),
+              lease_owner = NULL,
+              lease_expires_at = NULL,
+              updated_at = NOW()
+          WHERE id = $1 AND (lease_owner = $2 OR lease_owner IS NULL)
+        `,
+        [runId, workerId],
+      );
+      await client.query(
+        `
+          UPDATE conversations
+          SET active_run_id = NULL,
+              updated_at = NOW()
+          WHERE id = $1 AND active_run_id = $2
+        `,
+        [conversationId, runId],
+      );
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async markRunFailed(
+    conversationId: string,
+    runId: string,
+    workerId: string,
+    error: Record<string, unknown>,
+  ): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `
+          UPDATE agent_runs
+          SET status = 'failed',
+              error = $3::jsonb,
+              completed_at = NOW(),
+              lease_owner = NULL,
+              lease_expires_at = NULL,
+              updated_at = NOW()
+          WHERE id = $1 AND (lease_owner = $2 OR lease_owner IS NULL)
+        `,
+        [runId, workerId, JSON.stringify(redactRecord(error))],
+      );
+      await client.query(
+        `
+          UPDATE conversations
+          SET active_run_id = NULL,
+              updated_at = NOW()
+          WHERE id = $1 AND active_run_id = $2
+        `,
+        [conversationId, runId],
+      );
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async close(): Promise<void> {
+    this.publisher.disconnect();
+    await this.pool.end();
+  }
+}

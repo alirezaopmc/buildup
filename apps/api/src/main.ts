@@ -47,7 +47,7 @@ async function bootstrap() {
   app.enableCors({
     origin: parseCorsOrigins(process.env.CORS_ORIGINS),
     credentials: true,
-    allowedHeaders: ["Content-Type", "Authorization"],
+    allowedHeaders: ["Content-Type", "Authorization", "Last-Event-ID"],
   });
 
   const host = process.env.API_HOST ?? "127.0.0.1";
