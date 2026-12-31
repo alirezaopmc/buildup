@@ -27,7 +27,7 @@ As a business manager, I want to organize saved insights across custom dashboard
 
 1. User navigates to `/workspace/pages/[slug]` (or `/en/workspace/pages/[slug]`).
 2. **Page switching & management:**
-   - Switch pages in the mobile drawer, desktop rail or Pages index. Both Pages routes open in viewing mode without assistant navigation, prompts or a docked panel.
+   - Switch pages in the mobile drawer, desktop rail or Pages index. Both Pages routes open their canvas in viewing mode without inline prompts or a docked panel, while global workspace navigation chrome (rail/drawer items, `+ New page`, mobile bottom tabs, and header assistant link) stays consistent across all workspace routes.
    - Select Edit on the index to create or delete custom pages. The custom dashboard bar shows a back link, widget count and Edit. Edit reveals widget removal and custom page deletion.
 3. User views pinned `WidgetCard`s on the active page (1-column stack on phone, responsive multi-column grid on desktop), loaded deterministically from Postgres (`GET /api/pages/:id`).
 4. From Overview, the user opens the **CopilotKit assistant**:
@@ -58,7 +58,7 @@ As a business manager, I want to organize saved insights across custom dashboard
 
 ## Acceptance
 
-- Opening either Pages route at any width hides chat and agent entry points even if the assistant was open on Overview. Page creation, deletion and widget removal require entering Edit.
+- Opening either Pages route at any width keeps the page canvas in viewing mode (no inline prompts or docked panel) while keeping workspace navigation chrome consistent across routes. Page creation, deletion and widget removal from the page canvas require entering Edit.
 - At `390px`, the custom page displays a single-line bar with a back link, widget count and Edit, without a horizontal scroll strip or duplicate title.
 - Given a manager opens the assistant on mobile (`390px`), When they tap `دستیار`, Then CopilotKit opens full-screen (`100dvh`) with a single close button displaying Domain Pack starter prompt chips.
 - Given a manager opens the assistant on desktop (`1440px`), When toggled on, Then CopilotKit renders in a `380px` docked side panel beside the page grid.

@@ -96,6 +96,12 @@ function isPagesPath(pathname: string) {
   );
 }
 
+function getRouteSegmentAfter(pathname: string, prefix: string): string | null {
+  if (!pathname.startsWith(prefix)) return null;
+  const raw = pathname.slice(prefix.length).split("/")[0] ?? "";
+  return raw ? safeDecodePathSegment(raw) : null;
+}
+
 function WorkspaceNavItems({
   pathname,
   locale,
@@ -120,6 +126,11 @@ function WorkspaceNavItems({
     pathname.startsWith("/workspace/agent") ||
     pathname.startsWith("/workspace/assistant");
   const isDemoAgentRoute = pathname.startsWith("/workspace/demo-agent");
+  const activePageSlug = getRouteSegmentAfter(pathname, "/workspace/pages/");
+  const activeSourceRouteId = getRouteSegmentAfter(
+    pathname,
+    "/workspace/sources/",
+  );
 
   const pageSubItems = useMemo(
     () => [
@@ -131,22 +142,16 @@ function WorkspaceNavItems({
         active: pathname === "/workspace/pages",
         icon: RectangleStackIcon,
       },
-      ...pages.map((page) => {
-        const href = page.isDefault
-          ? "/workspace"
-          : `/workspace/pages/${page.slug}`;
-        const active = page.isDefault ? isOverview : pathname === href;
-        return {
-          key: page.id,
-          href,
-          label: page.title,
-          badge: page.widgets.length,
-          active,
-          icon: page.isDefault ? HomeIcon : RectangleStackIcon,
-        };
-      }),
+      ...pages.map((page) => ({
+        key: page.id,
+        href: `/workspace/pages/${page.slug}`,
+        label: page.title,
+        badge: page.widgets.length,
+        active: activePageSlug === page.slug,
+        icon: page.isDefault ? HomeIcon : RectangleStackIcon,
+      })),
     ],
-    [isOverview, pages, pathname, tPages],
+    [activePageSlug, pages, pathname, tPages],
   );
 
   const sourceSubItems = useMemo(
@@ -159,18 +164,15 @@ function WorkspaceNavItems({
         active: pathname === "/workspace/sources",
         icon: GlobeAltIcon,
       },
-      ...sources.map((source) => {
-        const href = `/workspace/sources/${encodeURIComponent(source.id)}`;
-        return {
-          key: source.id,
-          href,
-          label: source.name[locale],
-          active: pathname === href,
-          icon: GlobeAltIcon,
-        };
-      }),
+      ...sources.map((source) => ({
+        key: source.id,
+        href: `/workspace/sources/${encodeURIComponent(source.id)}`,
+        label: source.name[locale],
+        active: activeSourceRouteId === source.id,
+        icon: GlobeAltIcon,
+      })),
     ],
-    [locale, pathname, sources, tSources],
+    [activeSourceRouteId, locale, pathname, sources, tSources],
   );
 
   return (
@@ -183,24 +185,21 @@ function WorkspaceNavItems({
         onNavigate={onNavigate}
       />
 
-      {!isPagesRoute && (
-        <>
-          <NavMenuLink
-            href="/workspace/agent"
-            label={tAssistant("title")}
-            icon={BoltIcon}
-            active={isAssistantRoute}
-            onNavigate={onNavigate}
-          />
-          <NavMenuLink
-            href="/workspace/demo-agent"
-            label={tDemoAgent("navLabel")}
-            icon={PaintBrushIcon}
-            active={isDemoAgentRoute}
-            onNavigate={onNavigate}
-          />
-        </>
-      )}
+      <NavMenuLink
+        href="/workspace/agent"
+        label={tAssistant("title")}
+        icon={BoltIcon}
+        active={isAssistantRoute}
+        onNavigate={onNavigate}
+      />
+
+      <NavMenuLink
+        href="/workspace/demo-agent"
+        label={tDemoAgent("navLabel")}
+        icon={PaintBrushIcon}
+        active={isDemoAgentRoute}
+        onNavigate={onNavigate}
+      />
 
       <NavMenuSection
         label={tWs("tabs.pages")}
@@ -210,16 +209,14 @@ function WorkspaceNavItems({
         items={pageSubItems}
         onNavigate={onNavigate}
         action={
-          !isPagesRoute && (
-            <NavMenuSubAction
-              label={tPages("create")}
-              icon={PlusIcon}
-              onClick={() => {
-                onNavigate?.();
-                setCreatePageOpen(true);
-              }}
-            />
-          )
+          <NavMenuSubAction
+            label={tPages("create")}
+            icon={PlusIcon}
+            onClick={() => {
+              onNavigate?.();
+              setCreatePageOpen(true);
+            }}
+          />
         }
       />
 
@@ -227,7 +224,7 @@ function WorkspaceNavItems({
         label={tWs("tabs.source")}
         icon={GlobeAltIcon}
         active={isSourceRoute}
-        defaultOpen={isSourceRoute || sources.length > 0}
+        defaultOpen={isSourceRoute}
         items={sourceSubItems}
         onNavigate={onNavigate}
         action={
@@ -393,38 +390,38 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     if (isFullHeightChatRoute) return "assistant";
     if (isPagesRoute) return "pages";
     if (pathname.startsWith("/workspace/sources")) return "source";
+    if (pathname.startsWith("/workspace/settings")) return "";
     return "overview";
   }, [isFullHeightChatRoute, isPagesRoute, pathname]);
 
   const tabItems: MobileBottomTabItem[] = useMemo(
-    () =>
-      [
-        {
-          id: "overview",
-          href: "/workspace",
-          label: tWs("tabs.overview"),
-          icon: <HomeIcon className="size-5" aria-hidden />,
-        },
-        {
-          id: "pages",
-          href: "/workspace/pages",
-          label: tWs("tabs.pages"),
-          icon: <RectangleStackIcon className="size-5" aria-hidden />,
-        },
-        {
-          id: "assistant",
-          href: "/workspace/agent",
-          label: tWs("tabs.assistant"),
-          icon: <BoltIcon className="size-5" aria-hidden />,
-        },
-        {
-          id: "source",
-          href: "/workspace/sources",
-          label: tWs("tabs.source"),
-          icon: <GlobeAltIcon className="size-5" aria-hidden />,
-        },
-      ].filter((item) => !isPagesRoute || item.id !== "assistant"),
-    [isPagesRoute, tWs],
+    () => [
+      {
+        id: "overview",
+        href: "/workspace",
+        label: tWs("tabs.overview"),
+        icon: <HomeIcon className="size-5" aria-hidden />,
+      },
+      {
+        id: "pages",
+        href: "/workspace/pages",
+        label: tWs("tabs.pages"),
+        icon: <RectangleStackIcon className="size-5" aria-hidden />,
+      },
+      {
+        id: "assistant",
+        href: "/workspace/agent",
+        label: tWs("tabs.assistant"),
+        icon: <BoltIcon className="size-5" aria-hidden />,
+      },
+      {
+        id: "source",
+        href: "/workspace/sources",
+        label: tWs("tabs.source"),
+        icon: <GlobeAltIcon className="size-5" aria-hidden />,
+      },
+    ],
+    [tWs],
   );
 
   function resetCreatePageModal() {
@@ -454,20 +451,24 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const pageHeaderTitle = useMemo(() => {
     if (isDemoAgentRoute) return tDemoAgent("title");
     if (isAssistantRoute) return tAssistant("title");
+    if (pathname.startsWith("/workspace/settings")) {
+      return tWs("tabs.settings");
+    }
     if (pathname === "/workspace/sources") return tSources("title");
     if (pathname.startsWith("/workspace/sources/")) {
-      const sourceId = safeDecodePathSegment(
-        pathname.replace("/workspace/sources/", "").split("/")[0] ?? "",
-      );
-      const match = sources.find((source) => source.id === sourceId);
+      const sourceId = getRouteSegmentAfter(pathname, "/workspace/sources/");
+      const match = sourceId
+        ? sources.find((source) => source.id === sourceId)
+        : undefined;
       return match ? match.name[locale] : tSources("title");
     }
     if (pathname === "/workspace/pages") return tPages("title");
     if (pathname.startsWith("/workspace/pages/")) {
-      const slug = safeDecodePathSegment(
-        pathname.replace("/workspace/pages/", "").split("/")[0] ?? "",
+      const slug = getRouteSegmentAfter(pathname, "/workspace/pages/");
+      return (
+        (slug ? pages.find((page) => page.slug === slug)?.title : undefined) ??
+        tPages("title")
       );
-      return pages.find((page) => page.slug === slug)?.title ?? tPages("title");
     }
     return tWs("tabs.overview");
   }, [
@@ -576,7 +577,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               </Button>
             )}
 
-            {!isFullHeightChatRoute && !isPagesRoute ? (
+            {!isFullHeightChatRoute ? (
               <Button
                 asChild
                 variant="outline"

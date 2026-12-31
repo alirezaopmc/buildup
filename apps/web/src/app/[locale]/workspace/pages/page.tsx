@@ -129,9 +129,7 @@ export default function WorkspacePagesIndexPage() {
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {pages.map((page) => {
-            const href = page.isDefault
-              ? "/workspace"
-              : `/workspace/pages/${page.slug}`;
+            const href = `/workspace/pages/${page.slug}`;
             const Icon = page.isDefault ? HomeIcon : RectangleStackIcon;
 
             return (
