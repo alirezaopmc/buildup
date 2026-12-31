@@ -7,7 +7,7 @@ date: 2026-12-31
 
 # ADR-001: Bootstrap stack and conventions
 
-> **Note:** The single-app layout described below is expanded into a Bun workspace monorepo (`apps/web`, `apps/api`, `packages/shared`) in [ADR-002](002-monorepo-web-api-shared.md).
+> **Note:** The single-app layout described below is expanded into a Bun workspace monorepo (`apps/web`, `apps/api`, `packages/shared`) in [ADR-002](002-monorepo-with-nestjs.md).
 
 ## Context
 

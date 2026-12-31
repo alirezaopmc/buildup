@@ -48,7 +48,7 @@ Each feature uses a stable ID (`F-buildup.<module>.<number>`) linked across flow
 | --- | --- | --- | --- | --- | --- |
 | `shell` | `F-buildup.shell.001` | Bilingual app shell & landing | P0 | Scaffolded | [UF-F-buildup.shell.001](../flows/shell/landing.md) |
 | `shell` | `F-buildup.shell.002` | Locale (`fa`/`en`) & theme switching | P0 | Scaffolded | [UF-F-buildup.shell.002](../flows/shell/locale-and-theme.md) |
-| `api` | `F-buildup.api.001` | NestJS API skeleton & health endpoint | P0 | Scaffolded | [IA](information-architecture.md) · [ADR-002](../decisions/002-monorepo-web-api-shared.md) |
+| `api` | `F-buildup.api.001` | NestJS API skeleton & health endpoint | P0 | Scaffolded | [IA](information-architecture.md) · [ADR-002](../decisions/002-monorepo-with-nestjs.md) |
 | _TBD_ | `F-buildup.<module>.001` | _TBD — core feature_ | P0 | Pending brief | [template](features/_template.md) |
 
 ## 5. User stories
@@ -69,7 +69,7 @@ Each feature uses a stable ID (`F-buildup.<module>.<number>`) linked across flow
 
 ## 7. Technical requirements
 
-- Monorepo: Bun workspaces (`apps/web`, `apps/api`, `packages/shared`) with single root `bun.lock` ([ADR-002](../decisions/002-monorepo-web-api-shared.md)).
+- Monorepo: Bun workspaces (`apps/web`, `apps/api`, `packages/shared`) with single root `bun.lock` ([ADR-002](../decisions/002-monorepo-with-nestjs.md)).
 - Web (`apps/web`, `@buildup/web`): Next.js `16.4.6` (App Router, standalone output), React `19.3.1`, TypeScript, `next-intl`.
 - API (`apps/api`, `@buildup/api`): NestJS `12` (`type: "module"`), Express, global prefix `/api`, `CORS_ORIGINS`, bound to `127.0.0.1:10076`.
 - Shared (`packages/shared`, `@buildup/shared`): shared constants and TypeScript response contracts compiled via `tsc`.

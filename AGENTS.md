@@ -9,31 +9,34 @@ read_with:
 
 # buildup — Agent Guide
 
-Bun workspace monorepo with a bilingual (`fa` default RTL, `en` LTR) Next.js 16 web app (`apps/web`), NestJS 12 API (`apps/api`), and shared TypeScript contracts (`packages/shared`), following Manova conventions.
+Bun workspaces monorepo containing a bilingual (`fa` default RTL, `en` LTR) Next.js 16 web app (`apps/web`), a NestJS 12 ESM API (`apps/api`), and shared TypeScript contracts (`packages/shared`), built on Manova conventions and `@manovaspace/*` packages.
 
 ## Commands
 
 ```bash
-bun install                  # install deps (single root bun.lock; never npm/pnpm/yarn)
-bun run dev                  # build @buildup/shared, start web (172.18.0.1:10075) + api (127.0.0.1:10076)
-bun run dev:web:local        # web loopback only (127.0.0.1:10075)
-bun run dev:api              # API only (127.0.0.1:10076/api)
-bun run lint                 # Biome check
-bun run typecheck            # build shared + tsc across shared, api, web
-bun run build                # build shared, api, web
+bun install                  # install workspace deps (keep root bun.lock; never use npm/pnpm/yarn)
+bun run dev                  # build shared, then start web (172.18.0.1:10075) + api (127.0.0.1:10076)
+bun run dev:web              # web dev server only -> https://buildup.demo.manova.space
+bun run dev:web:local        # web dev server only (127.0.0.1:10075, loopback only)
+bun run dev:api              # NestJS API dev server only (127.0.0.1:10076, watch mode)
+bun run lint                 # Biome check (monorepo root)
+bun run typecheck            # build shared + tsc --noEmit across shared, api, web
+bun run build                # build shared -> api -> web (Next.js standalone)
+bun run start:web            # serve built web app
+bun run start:api            # serve built NestJS API (node apps/api/dist/main.js)
 bun scripts/check-docs.mjs   # validate prd.json and relative Markdown links
 ```
 
-Dev ports (proposed slots in the `manova` block, `10050-10099`; register in `ports.yaml` per ADR-058):
-- Web (`@buildup/web`): `10075` → **`https://buildup.demo.manova.space`** via Caddy (`docs/infra/buildup.caddy`).
-- API (`@buildup/api`): `10076` → `http://127.0.0.1:10076/api` (`GET /api`, `GET /api/health`).
+Web dev server runs on **port `10075`** (proposed slot in `manova` block, `10050-10099`; register in `ports.yaml` per ADR-058).
+API dev server defaults to **`127.0.0.1:10076`** (configurable via `API_HOST` / `API_PORT`).
+Public web dev domain: **`https://buildup.demo.manova.space`** via Caddy (`docs/infra/buildup.caddy`).
 
 ## Stack
 
-- **Web (`apps/web`):** Next.js `16.4.6` (App Router, `output: "standalone"`), React `19.3.1`, `next-intl` (`fa` default RTL, `en` LTR), Tailwind CSS v4, `@manovaspace/tokens`, `@manovaspace/ui`
-- **API (`apps/api`):** NestJS `12` (`type: "module"`), Express platform, global prefix `/api`
-- **Shared (`packages/shared`):** Shared TypeScript types and constants (`@buildup/shared`)
-- **Tooling:** Bun `1.4.5`, TypeScript `6.x`, Biome
+- **Monorepo:** Bun `1.4.5` workspaces (`apps/*`, `packages/*`), single root `bun.lock`, TypeScript `6.0.3`, Biome
+- **Web (`apps/web`, `@buildup/web`):** Next.js `16.4.6` (App Router, `output: "standalone"`), React `19.3.1`, `next-intl` (`fa` default RTL, `en` LTR), Tailwind CSS v4, `@manovaspace/tokens` (DTCG `apps/web/public/brand.tokens.json`), `@manovaspace/ui`
+- **API (`apps/api`, `@buildup/api`):** NestJS `12` (ESM, `@nestjs/platform-express`), global prefix `/api`, info `GET /api`, health `GET /api/health`
+- **Shared (`packages/shared`, `@buildup/shared`):** Compiled ESM TypeScript types and constants shared via `workspace:*`
 
 ## Docs
 
@@ -63,13 +66,9 @@ Dev ports (proposed slots in the `manova` block, `10050-10099`; register in `por
 
 | Path | Role |
 | --- | --- |
-| `apps/web/src/app/` | Root layout, global CSS, error boundary, `[locale]/` routes |
-| `apps/web/src/components/` | Domain/product UI components (compose `@manovaspace/ui`) |
-| `apps/web/src/i18n/` | `next-intl` routing, request config, navigation helpers |
-| `apps/web/messages/` | Translation catalogs (`fa.json`, `en.json`) |
-| `apps/web/public/brand.tokens.json` | DTCG theme seed tokens (ADR-078) |
-| `apps/api/src/` | NestJS modules, controllers, services, health endpoint |
-| `packages/shared/src/` | Shared constants and response contract types |
+| `apps/web/` | Next.js 16 web application (`src/`, `messages/`, `public/brand.tokens.json`, `next.config.ts`) |
+| `apps/api/` | NestJS 12 ESM backend API (`src/main.ts`, `src/app.module.ts`, `src/health/`) |
+| `packages/shared/` | Shared TypeScript contracts and constants (`@buildup/shared`) |
 | `scripts/` | Repository verification scripts (`check-docs.mjs`) |
 | `docs/` | Product specs, flow specs, UI rules/decisions, ADRs, infra |
 
@@ -80,7 +79,7 @@ Dev ports (proposed slots in the `manova` block, `10050-10099`; register in `por
 ## Do / don't
 
 - Read `docs/README.md` before changing specs, PRD, flows, or ADRs; keep `prd.md` and `prd.json` in sync and run `bun scripts/check-docs.mjs`.
-- Before writing UI, read `apps/web/node_modules/@manovaspace/ui/dist/agents/index.md`.
+- Before writing UI, read `apps/web/node_modules/@manovaspace/ui/dist/agents/index.md` (or `node_modules/@manovaspace/ui/dist/agents/index.md` if hoisted).
 - Import UI and icons from `@manovaspace/ui` only (never Radix, primitives, `lucide-react`, or `react-icons` directly).
 - Product `className` on `@manovaspace/ui` controls may set layout only — never color, radius, border, height, font size/weight, or shadow (ADR-078).
 - Define loading, empty, error, and success states for every data-dependent surface.

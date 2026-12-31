@@ -22,4 +22,4 @@ Never delete an accepted ADR; supersede it with a new record instead.
 | ADR | Date | Status | Title |
 | --- | --- | --- | --- |
 | [ADR-001](001-bootstrap-stack-and-conventions.md) | 2026-12-31 | Accepted | Bootstrap stack and conventions |
-| [ADR-002](002-monorepo-web-api-shared.md) | 2026-12-31 | Accepted | Monorepo structure (`apps/web`, `apps/api`, `packages/shared`) |
+| [ADR-002](002-monorepo-with-nestjs.md) | 2026-12-31 | Accepted | Bun workspaces monorepo with NestJS API (`apps/web`, `apps/api`, `packages/shared`) |

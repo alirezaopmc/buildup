@@ -1,16 +1,16 @@
 # Buildup
 
-Bun workspace monorepo containing the bilingual Next.js 16 web app (`fa` default RTL, `en` LTR), NestJS 12 API, and shared TypeScript contracts, following Manova engineering and documentation conventions.
+Bun workspaces monorepo containing the bilingual Next.js 16 web app (`apps/web`, `fa` default RTL, `en` LTR), a NestJS 12 ESM API (`apps/api`), and shared TypeScript contracts (`packages/shared`), following Manova engineering and documentation conventions.
 
 > Status: **Scaffolded — awaiting product brief** (see [open questions](docs/product/open-questions.md)).
 
 ## Workspace layout
 
-| Path | Package | Purpose |
+| Path | Package | Role |
 | --- | --- | --- |
-| `apps/web` | `@buildup/web` | Next.js 16 App Router frontend (`fa` RTL default, `en` LTR, port `10075`) |
-| `apps/api` | `@buildup/api` | NestJS 12 backend API (port `10076`, prefix `/api`, `GET /api`, `GET /api/health`) |
-| `packages/shared` | `@buildup/shared` | Shared constants and TypeScript response contracts |
+| `apps/web` | `@buildup/web` | Next.js 16 App Router frontend (`@manovaspace/ui`, `@manovaspace/tokens`, `next-intl`, port `10075`) |
+| `apps/api` | `@buildup/api` | NestJS 12 ESM API (`@nestjs/platform-express`, prefix `/api`, `GET /api`, `GET /api/health`, port `10076`) |
+| `packages/shared` | `@buildup/shared` | Shared constants and TypeScript response contracts (`workspace:*`) |
 | `docs/` | — | Product specs, PRD, user flows, UI rules, ADRs, dev Caddy config |
 | `scripts/` | — | Docs validator (`check-docs.mjs`) |
 
@@ -18,23 +18,25 @@ Bun workspace monorepo containing the bilingual Next.js 16 web app (`fa` default
 
 ```bash
 bun install
-bun run dev              # builds @buildup/shared, starts @buildup/web (172.18.0.1:10075) + @buildup/api (127.0.0.1:10076)
-bun run dev:web:local    # web loopback only (127.0.0.1:10075)
-bun run dev:api          # API only (127.0.0.1:10076/api)
+bun run dev            # builds shared, then starts web (172.18.0.1:10075) + api (127.0.0.1:10076)
+bun run dev:web:local  # web dev server only on loopback (127.0.0.1:10075)
+bun run dev:api        # NestJS API dev server only (127.0.0.1:10076/api)
 ```
 
 ## Scripts
 
 | Command | Purpose |
 | --- | --- |
-| `bun run dev` | Build shared package and start web (`10075`) + API (`10076`) |
-| `bun run dev:web` | Build shared package and start web for `https://buildup.demo.manova.space` (`172.18.0.1:10075`) |
-| `bun run dev:web:local` | Build shared package and start web on loopback (`127.0.0.1:10075`) |
-| `bun run dev:api` | Build shared package and start NestJS API (`127.0.0.1:10076`) |
-| `bun run lint` | Run Biome check (lint + format + import sorting) |
+| `bun run dev` | Build shared, then start web (`172.18.0.1:10075`) and API (`127.0.0.1:10076`) |
+| `bun run dev:web` | Start web dev server for `https://buildup.demo.manova.space` (`172.18.0.1:10075`) |
+| `bun run dev:web:local` | Start web dev server on loopback (`127.0.0.1:10075`) |
+| `bun run dev:api` | Start NestJS API dev server in watch mode (`127.0.0.1:10076`) |
+| `bun run lint` | Run Biome check across the monorepo |
 | `bun run format` | Auto-format with Biome |
-| `bun run typecheck` | Build shared and typecheck `shared`, `api`, and `web` |
-| `bun run build` | Build `shared`, `api`, and `web` |
+| `bun run typecheck` | Build shared and run `tsc --noEmit` across `shared`, `api`, and `web` |
+| `bun run build` | Build `shared` → `api` → `web` (Next.js standalone) |
+| `bun run start:web` | Serve built web app on `127.0.0.1:10075` |
+| `bun run start:api` | Serve built NestJS API (`node apps/api/dist/main.js`) |
 | `bun scripts/check-docs.mjs` | Validate `docs/product/prd.json` and relative Markdown links |
 
 ## Documentation
@@ -58,5 +60,5 @@ bun run dev:api          # API only (127.0.0.1:10076/api)
 - Public dev web URL: `https://buildup.demo.manova.space` (no IP/SSO gate while developing).
 - Wildcard DNS `*.demo.manova.space` resolves to the Manova dev VPS.
 - Live Caddy route proxies HTTPS to `host.docker.internal:10075` (`172.18.0.1:10075`).
-- The NestJS API stays bound to loopback (`127.0.0.1:10076`) during local development.
+- NestJS API defaults to loopback (`http://127.0.0.1:10076/api`) until auth and public proxy routing are approved.
 - See [docs/infra/buildup.caddy](docs/infra/buildup.caddy) for the Caddy block and permanent PR follow-ups (`ports.yaml` + `manova-infra`).
