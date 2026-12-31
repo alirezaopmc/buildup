@@ -16,6 +16,7 @@ import {
   redactRecord,
   type SecretOutcome,
   SecretOutcomeSchema,
+  type ViewerTicketResponse,
   type WorkerHeartbeatRequest,
   type WorkerRegisterRequest,
 } from "@buildup/shared";
@@ -30,6 +31,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { and, asc, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { SignJWT } from "jose";
 import { z } from "zod";
 
 import { ArtifactsService } from "../artifacts/artifacts.service.js";
@@ -37,6 +39,7 @@ import { encryptSecret } from "../common/crypto.js";
 import { AppConfigService } from "../config/config.module.js";
 import { DbService } from "../db/db.service.js";
 import {
+  agentRuns,
   type BrowserControlLeaseRow,
   type BrowserSessionRow,
   type BrowserWorkerRow,
@@ -46,6 +49,8 @@ import {
   browserWorkers,
   conversations,
 } from "../db/schema.js";
+import { EventsService } from "../events/events.service.js";
+import { QueueService } from "../queue/queue.service.js";
 
 const WORKER_REQUEST_TIMEOUT_MS = 30_000;
 
@@ -103,6 +108,18 @@ export interface ReconcileWorkersResponse {
   offlineWorkers: string[];
   recoveredSessions: string[];
   erroredSessions: string[];
+}
+
+export interface GatewayTargetResponse {
+  sessionId: string;
+  userId: string;
+  workerId: string;
+  workerInternalUrl: string;
+  status: BrowserSessionStatus;
+  controlOwner: BrowserControlOwner;
+  leaseVersion: number;
+  currentUrl: string | null;
+  pageTitle: string | null;
 }
 
 interface SessionWithLease {
@@ -165,6 +182,8 @@ export class SessionManagerService {
     private readonly dbService: DbService,
     private readonly configService: AppConfigService,
     private readonly artifactsService: ArtifactsService,
+    private readonly queueService: QueueService,
+    private readonly eventsService: EventsService,
   ) {}
 
   private requireWorkerSecret(): string {
@@ -497,6 +516,93 @@ export class SessionManagerService {
     return toBrowserSession(session, lease);
   }
 
+  async issueViewerTicket(
+    userId: string,
+    sessionId: string,
+  ): Promise<ViewerTicketResponse> {
+    const { session, lease } = await this.findSessionWithLease(
+      userId,
+      sessionId,
+    );
+
+    const status = session.status as BrowserSessionStatus;
+    if (status === "closed" || status === "closing" || status === "error") {
+      throw new ConflictException(
+        `Cannot issue viewer ticket for session in status "${status}"`,
+      );
+    }
+
+    const ttlSeconds = this.configService.viewerTicketTtlSeconds;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expSec = nowSec + ttlSeconds;
+    const secret = new TextEncoder().encode(
+      this.configService.viewerTicketSecret,
+    );
+
+    const ticket = await new SignJWT({
+      sid: session.id,
+      typ: "browser_viewer_ticket",
+    })
+      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+      .setSubject(userId)
+      .setIssuer("buildup-api")
+      .setAudience("buildup-browser-gateway")
+      .setIssuedAt(nowSec)
+      .setExpirationTime(expSec)
+      .setJti(randomUUID())
+      .sign(secret);
+
+    return {
+      ticket,
+      gatewayWsUrl: this.configService.browserGatewayPublicWsUrl,
+      sessionId: session.id,
+      transport: "websocket",
+      controlOwner: (lease?.owner ??
+        session.controlOwner) as BrowserControlOwner,
+      leaseVersion: lease?.leaseVersion ?? 1,
+      expiresAt: new Date(expSec * 1000).toISOString(),
+    };
+  }
+
+  async getGatewayTarget(sessionId: string): Promise<GatewayTargetResponse> {
+    const [row] = await this.dbService.db
+      .select({
+        session: browserSessions,
+        lease: browserControlLeases,
+      })
+      .from(browserSessions)
+      .leftJoin(
+        browserControlLeases,
+        eq(browserControlLeases.sessionId, browserSessions.id),
+      )
+      .where(eq(browserSessions.id, sessionId))
+      .limit(1);
+
+    if (!row) {
+      throw new NotFoundException("Browser session not found");
+    }
+
+    if (!row.session.workerId) {
+      throw new ServiceUnavailableException(
+        "Browser session has no assigned worker",
+      );
+    }
+
+    const worker = await this.requireWorkerById(row.session.workerId);
+    return {
+      sessionId: row.session.id,
+      userId: row.session.userId,
+      workerId: worker.id,
+      workerInternalUrl: worker.internalUrl,
+      status: row.session.status as BrowserSessionStatus,
+      controlOwner: (row.lease?.owner ??
+        row.session.controlOwner) as BrowserControlOwner,
+      leaseVersion: row.lease?.leaseVersion ?? 1,
+      currentUrl: row.session.currentUrl,
+      pageTitle: row.session.pageTitle,
+    };
+  }
+
   async executeCommand(
     userId: string,
     sessionId: string,
@@ -777,76 +883,112 @@ export class SessionManagerService {
     };
   }
 
+  private async findActiveRunForConversation(
+    conversationId: string,
+  ): Promise<{ id: string; conversationId: string } | null> {
+    const [activeRun] = await this.dbService.db
+      .select({
+        id: agentRuns.id,
+        conversationId: agentRuns.conversationId,
+      })
+      .from(agentRuns)
+      .where(
+        and(
+          eq(agentRuns.conversationId, conversationId),
+          eq(agentRuns.status, "running"),
+        ),
+      )
+      .limit(1);
+
+    return activeRun ?? null;
+  }
+
   private async transferControl(
     userId: string,
     sessionId: string,
     targetOwner: "user" | "agent",
     targetStatus: "waiting_for_user" | "active",
-  ): Promise<BrowserControlTransferResponse> {
+  ): Promise<{
+    conversationId: string;
+    workerId: string | null;
+    workerInternalUrl: string | null;
+    leaseVersion: number;
+    currentUrl: string | null;
+    pageTitle: string | null;
+  }> {
     const now = new Date();
 
-    const { workerId, leaseVersion } = await this.dbService.db.transaction(
-      async (tx) => {
-        const [session] = await tx
-          .select()
-          .from(browserSessions)
-          .where(
-            and(
-              eq(browserSessions.id, sessionId),
-              eq(browserSessions.userId, userId),
-            ),
-          )
-          .limit(1);
+    const transferred = await this.dbService.db.transaction(async (tx) => {
+      const [session] = await tx
+        .select()
+        .from(browserSessions)
+        .where(
+          and(
+            eq(browserSessions.id, sessionId),
+            eq(browserSessions.userId, userId),
+          ),
+        )
+        .limit(1);
 
-        if (!session) {
-          throw new NotFoundException("Browser session not found");
-        }
+      if (!session) {
+        throw new NotFoundException("Browser session not found");
+      }
 
-        if (
-          session.status === "closed" ||
-          session.status === "closing" ||
-          session.status === "error"
-        ) {
-          throw new ConflictException(
-            `Cannot transfer control for session in status "${session.status}"`,
-          );
-        }
+      if (
+        session.status === "closed" ||
+        session.status === "closing" ||
+        session.status === "error"
+      ) {
+        throw new ConflictException(
+          `Cannot transfer control for session in status "${session.status}"`,
+        );
+      }
 
-        const [updatedLease] = await tx
-          .update(browserControlLeases)
-          .set({
-            owner: targetOwner,
-            leaseVersion: sql`${browserControlLeases.leaseVersion} + 1`,
-            updatedAt: now,
-          })
-          .where(eq(browserControlLeases.sessionId, sessionId))
-          .returning();
+      const [updatedLease] = await tx
+        .update(browserControlLeases)
+        .set({
+          owner: targetOwner,
+          leaseVersion: sql`${browserControlLeases.leaseVersion} + 1`,
+          updatedAt: now,
+        })
+        .where(eq(browserControlLeases.sessionId, sessionId))
+        .returning();
 
-        if (!updatedLease) {
-          throw new NotFoundException(
-            "Browser session control lease not found",
-          );
-        }
+      if (!updatedLease) {
+        throw new NotFoundException("Browser session control lease not found");
+      }
 
-        await tx
-          .update(browserSessions)
-          .set({
-            controlOwner: targetOwner,
-            status: targetStatus,
-            lastActivityAt: now,
-            updatedAt: now,
-          })
-          .where(eq(browserSessions.id, sessionId));
+      await tx
+        .update(browserSessions)
+        .set({
+          controlOwner: targetOwner,
+          status: targetStatus,
+          lastActivityAt: now,
+          updatedAt: now,
+        })
+        .where(eq(browserSessions.id, sessionId));
 
-        return {
-          workerId: session.workerId,
-          leaseVersion: updatedLease.leaseVersion,
-        };
-      },
-    );
+      return {
+        conversationId: session.conversationId,
+        workerId: session.workerId,
+        leaseVersion: updatedLease.leaseVersion,
+        currentUrl: session.currentUrl,
+        pageTitle: session.pageTitle,
+      };
+    });
 
-    if (workerId) {
-      const worker = await this.requireWorkerById(workerId);
+    if (targetOwner === "agent") {
+      await this.queueService.publishBrowserLeaseUpdate(sessionId, {
+        sessionId,
+        controlOwner: targetOwner,
+        leaseVersion: transferred.leaseVersion,
+      });
+    }
+
+    let workerInternalUrl: string | null = null;
+    if (transferred.workerId) {
+      const worker = await this.requireWorkerById(transferred.workerId);
+      workerInternalUrl = worker.internalUrl;
       await this.callWorker(
         worker.internalUrl,
         `/internal/sessions/${sessionId}/lease`,
@@ -854,32 +996,177 @@ export class SessionManagerService {
           method: "POST",
           body: {
             controlOwner: targetOwner,
-            leaseVersion,
+            leaseVersion: transferred.leaseVersion,
           },
         },
       );
     }
 
+    if (targetOwner === "user") {
+      await this.queueService.publishBrowserLeaseUpdate(sessionId, {
+        sessionId,
+        controlOwner: targetOwner,
+        leaseVersion: transferred.leaseVersion,
+      });
+    }
+
+    return { ...transferred, workerInternalUrl };
+  }
+
+  async acquireControl(
+    userId: string,
+    sessionId: string,
+  ): Promise<BrowserControlTransferResponse> {
+    const transferred = await this.transferControl(
+      userId,
+      sessionId,
+      "user",
+      "waiting_for_user",
+    );
+
+    const activeRun = await this.findActiveRunForConversation(
+      transferred.conversationId,
+    );
+    if (activeRun) {
+      try {
+        await this.queueService.publishRunCancel(activeRun.id);
+      } catch (err) {
+        this.logger.warn(
+          `Best-effort pause signal failed for run ${activeRun.id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+
+      try {
+        await this.eventsService.appendEvent({
+          conversationId: activeRun.conversationId,
+          runId: activeRun.id,
+          eventType: "browser.control.requested",
+          payload: {
+            sessionId,
+            controlOwner: "user",
+            leaseVersion: transferred.leaseVersion,
+          },
+        });
+        await this.eventsService.appendEvent({
+          conversationId: activeRun.conversationId,
+          runId: activeRun.id,
+          eventType: "browser.control.granted",
+          payload: {
+            sessionId,
+            controlOwner: "user",
+            leaseVersion: transferred.leaseVersion,
+          },
+        });
+      } catch (err) {
+        this.logger.warn(
+          `Best-effort control event append failed for run ${activeRun.id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
     return {
       sessionId,
-      controlOwner: targetOwner,
-      leaseVersion,
-      status: targetStatus,
+      controlOwner: "user",
+      leaseVersion: transferred.leaseVersion,
+      status: "waiting_for_user",
     };
   }
 
-  acquireControl(
+  async releaseControl(
     userId: string,
     sessionId: string,
   ): Promise<BrowserControlTransferResponse> {
-    return this.transferControl(userId, sessionId, "user", "waiting_for_user");
-  }
+    const transferred = await this.transferControl(
+      userId,
+      sessionId,
+      "agent",
+      "active",
+    );
 
-  releaseControl(
-    userId: string,
-    sessionId: string,
-  ): Promise<BrowserControlTransferResponse> {
-    return this.transferControl(userId, sessionId, "agent", "active");
+    let currentUrl = transferred.currentUrl;
+    let pageTitle = transferred.pageTitle;
+    let reinspected = false;
+
+    if (transferred.workerInternalUrl) {
+      try {
+        const rawResult = await this.callWorker<unknown>(
+          transferred.workerInternalUrl,
+          `/internal/sessions/${sessionId}/commands`,
+          {
+            method: "POST",
+            body: {
+              sessionId,
+              commandId: randomUUID(),
+              actor: "system",
+              action: "get_page_info",
+              payload: {},
+              leaseVersion: transferred.leaseVersion,
+            },
+          },
+        );
+        const parsed = BrowserCommandResultSchema.safeParse(rawResult);
+        if (parsed.success && parsed.data.status === "completed") {
+          const now = new Date();
+          const sessionUpdate: Partial<typeof browserSessions.$inferInsert> = {
+            lastActivityAt: now,
+            updatedAt: now,
+          };
+          if (parsed.data.currentUrl !== undefined) {
+            currentUrl = parsed.data.currentUrl;
+            sessionUpdate.currentUrl = parsed.data.currentUrl;
+          }
+          if (parsed.data.pageTitle !== undefined) {
+            pageTitle = parsed.data.pageTitle;
+            sessionUpdate.pageTitle = parsed.data.pageTitle;
+          }
+
+          await this.dbService.db
+            .update(browserSessions)
+            .set(sessionUpdate)
+            .where(eq(browserSessions.id, sessionId));
+          reinspected = true;
+        }
+      } catch (err) {
+        this.logger.warn(
+          `Best-effort post-takeover re-inspection failed for session ${sessionId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    const activeRun = await this.findActiveRunForConversation(
+      transferred.conversationId,
+    );
+    if (activeRun) {
+      try {
+        await this.eventsService.appendEvent({
+          conversationId: activeRun.conversationId,
+          runId: activeRun.id,
+          eventType: "browser.control.released",
+          payload: {
+            sessionId,
+            controlOwner: "agent",
+            leaseVersion: transferred.leaseVersion,
+            currentUrl,
+            pageTitle,
+            reinspected,
+          },
+        });
+      } catch (err) {
+        this.logger.warn(
+          `Best-effort control release event append failed for run ${activeRun.id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    return {
+      sessionId,
+      controlOwner: "agent",
+      leaseVersion: transferred.leaseVersion,
+      status: "active",
+      currentUrl,
+      pageTitle,
+      reinspected,
+    };
   }
 
   async backupStorageState(

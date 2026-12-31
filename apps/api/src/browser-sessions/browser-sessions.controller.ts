@@ -11,11 +11,14 @@ import {
   CreateBrowserSessionRequestSchema,
   type ExecuteBrowserCommandRequest,
   ExecuteBrowserCommandRequestSchema,
+  type ViewerTicketResponse,
+  ViewerTicketResponseSchema,
 } from "@buildup/shared";
 import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -122,6 +125,24 @@ export class BrowserSessionsController {
     @Param("id", new ParseUUIDPipe({ version: "4" })) sessionId: string,
   ): Promise<BrowserSession> {
     return this.sessionManager.getSession(user.id, sessionId);
+  }
+
+  @Get("browser-sessions/:id/viewer")
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary: "Issue a short-lived viewer ticket for live browser streaming",
+  })
+  @ApiParam({ name: "id", format: "uuid" })
+  @ApiOkResponse({ schema: zodToOpenApiSchema(ViewerTicketResponseSchema) })
+  @ApiConflictResponse({
+    description: "Browser session is closed, closing, or in error state",
+  })
+  @ApiNotFoundResponse({ description: "Browser session not found" })
+  getViewerTicket(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("id", new ParseUUIDPipe({ version: "4" })) sessionId: string,
+  ): Promise<ViewerTicketResponse> {
+    return this.sessionManager.issueViewerTicket(user.id, sessionId);
   }
 
   @Post("browser-sessions/:id/commands")

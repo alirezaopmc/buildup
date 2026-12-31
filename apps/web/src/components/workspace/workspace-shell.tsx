@@ -33,6 +33,7 @@ import {
 } from "@manovaspace/ui/experimental";
 import {
   ArrowRightOnRectangleIcon,
+  BoltIcon,
   ChartBarIcon,
   ChatBubbleLeftIcon,
   ChevronUpDownIcon,
@@ -69,7 +70,7 @@ function MobileTabLink({
   children: linkChildren,
   "aria-current": ariaCurrent,
 }: MobileBottomTabLinkProps) {
-  const { setPagesSheetOpen, setCopilotOpen } = useWorkspace();
+  const { setPagesSheetOpen } = useWorkspace();
 
   if (href === "#pages") {
     return (
@@ -77,17 +78,6 @@ function MobileTabLink({
         type="button"
         className={className}
         onClick={() => setPagesSheetOpen(true)}
-      >
-        {linkChildren}
-      </button>
-    );
-  }
-  if (href === "#assistant") {
-    return (
-      <button
-        type="button"
-        className={className}
-        onClick={() => setCopilotOpen(true)}
       >
         {linkChildren}
       </button>
@@ -174,13 +164,11 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   }, [activeSource?.status, tWs]);
 
   const activeTabId = useMemo(() => {
-    if (copilotOpen && !isDesktop) {
-      return "assistant";
-    }
+    if (pathname.startsWith("/workspace/assistant")) return "assistant";
     if (pathname.startsWith("/workspace/pages")) return "pages";
     if (pathname.startsWith("/workspace/sources")) return "source";
     return "overview";
-  }, [copilotOpen, isDesktop, pathname]);
+  }, [pathname]);
 
   const tabItems: MobileBottomTabItem[] = useMemo(
     () => [
@@ -198,9 +186,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       },
       {
         id: "assistant",
-        href: "#assistant",
+        href: "/workspace/assistant",
         label: tWs("tabs.assistant"),
-        icon: <ChatBubbleLeftIcon className="size-5" aria-hidden />,
+        icon: <BoltIcon className="size-5" aria-hidden />,
       },
       {
         id: "source",
@@ -227,6 +215,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   }
 
   const pageHeaderTitle = useMemo(() => {
+    if (pathname.startsWith("/workspace/assistant"))
+      return tWs("tabs.assistant");
     if (pathname.startsWith("/workspace/sources")) return tSources("title");
     if (pathname.startsWith("/workspace/pages/")) {
       const slug = decodeURIComponent(
@@ -261,6 +251,20 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               <Link href="/workspace">
                 <HomeIcon className="size-4" aria-hidden />
                 <span>{tWs("tabs.overview")}</span>
+              </Link>
+            </Button>
+            <Button
+              asChild
+              variant={
+                pathname.startsWith("/workspace/assistant")
+                  ? "secondary"
+                  : "ghost"
+              }
+              className="w-full justify-start"
+            >
+              <Link href="/workspace/assistant">
+                <BoltIcon className="size-4" aria-hidden />
+                <span>{tWs("tabs.assistant")}</span>
               </Link>
             </Button>
             <Button
@@ -563,6 +567,18 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                 );
               })}
             </RowList>
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full justify-start"
+              onClick={() => {
+                setPagesSheetOpen(false);
+                router.push("/workspace/assistant");
+              }}
+            >
+              <BoltIcon className="size-4" aria-hidden />
+              <span>{tWs("tabs.assistant")}</span>
+            </Button>
             <Button
               type="button"
               className="w-full"

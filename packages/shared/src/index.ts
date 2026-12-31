@@ -22,4 +22,5 @@ export * from "./domain-pack.js";
 export * from "./events.js";
 export * from "./interrupts.js";
 export * from "./llm-settings.js";
+export * from "./viewer.js";
 export * from "./widget-spec.js";

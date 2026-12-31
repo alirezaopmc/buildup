@@ -1,6 +1,7 @@
 import {
   type AgentEventRecord,
   type AgentRunJobPayload,
+  browserLeaseChannel,
   QUEUE_NAMES,
   runCancelChannel,
   runEventChannel,
@@ -77,6 +78,22 @@ export class QueueService implements OnModuleDestroy {
       runCancelChannel(runId),
       JSON.stringify({ runId, timestamp: new Date().toISOString() }),
     );
+  }
+
+  async publishBrowserLeaseUpdate(
+    sessionId: string,
+    payload: { sessionId: string; controlOwner: string; leaseVersion: number },
+  ): Promise<void> {
+    try {
+      await this.publisher.publish(
+        browserLeaseChannel(sessionId),
+        JSON.stringify(payload),
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Failed to publish browser lease update for session ${sessionId} to Redis: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   createSubscriber(): Redis {

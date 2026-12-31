@@ -1,8 +1,10 @@
 import {
   type BrowserCommandResult,
   BrowserCommandResultSchema,
+  BrowserControlOwnerSchema,
   type BrowserSession,
   BrowserSessionSchema,
+  BrowserSessionStatusSchema,
   type BrowserWorker,
   BrowserWorkerSchema,
   CreateBrowserSessionRequestSchema,
@@ -15,6 +17,7 @@ import {
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
@@ -29,6 +32,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
@@ -39,9 +43,22 @@ import { InternalWorkerGuard } from "../common/guards/internal-worker.guard.js";
 import { ZodValidationPipe } from "../common/pipes/zod-validation.pipe.js";
 import { zodToOpenApiSchema } from "../docs/openapi.js";
 import {
+  type GatewayTargetResponse,
   type ReconcileWorkersResponse,
   SessionManagerService,
 } from "./session-manager.service.js";
+
+const GatewayTargetResponseSchema = z.object({
+  sessionId: z.string().uuid(),
+  userId: z.string().uuid(),
+  workerId: z.string().min(1),
+  workerInternalUrl: z.string().min(1),
+  status: BrowserSessionStatusSchema,
+  controlOwner: BrowserControlOwnerSchema,
+  leaseVersion: z.number().int().positive(),
+  currentUrl: z.string().nullable(),
+  pageTitle: z.string().nullable(),
+});
 
 const ReconcileWorkersResponseSchema = z.object({
   offlineWorkers: z.array(z.string()),
@@ -132,6 +149,24 @@ export class InternalBrowserController {
   ): Promise<BrowserSession> {
     const { userId, conversationId, ...dto } = body;
     return this.sessionManager.createSession(userId, conversationId, dto);
+  }
+
+  @Get("browser-sessions/:sessionId/gateway-target")
+  @ApiOperation({
+    summary:
+      "Resolve browser worker target metadata for the internal browser gateway",
+  })
+  @ApiParam({ name: "sessionId", format: "uuid" })
+  @ApiOkResponse({ schema: zodToOpenApiSchema(GatewayTargetResponseSchema) })
+  @ApiNotFoundResponse({ description: "Browser session not found" })
+  @ApiServiceUnavailableResponse({
+    description: "Browser session has no assigned worker",
+  })
+  @ApiUnauthorizedResponse({ description: "Invalid or missing worker secret" })
+  getGatewayTarget(
+    @Param("sessionId", new ParseUUIDPipe({ version: "4" })) sessionId: string,
+  ): Promise<GatewayTargetResponse> {
+    return this.sessionManager.getGatewayTarget(sessionId);
   }
 
   @Post("browser-sessions/:sessionId/commands")

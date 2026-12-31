@@ -98,6 +98,8 @@ export const WaitPayloadSchema = z.object({
 
 export const ScreenshotPayloadSchema = z.object({
   fullPage: z.boolean().optional().default(false),
+  format: z.enum(["png", "jpeg"]).optional().default("png"),
+  quality: z.number().int().min(10).max(100).optional(),
 });
 
 export const SwitchPagePayloadSchema = z.object({
@@ -227,6 +229,9 @@ export const BrowserControlTransferResponseSchema = z.object({
   controlOwner: BrowserControlOwnerSchema,
   leaseVersion: z.number().int().positive(),
   status: BrowserSessionStatusSchema,
+  currentUrl: z.string().nullable().optional(),
+  pageTitle: z.string().nullable().optional(),
+  reinspected: z.boolean().optional(),
 });
 export type BrowserControlTransferResponse = z.infer<
   typeof BrowserControlTransferResponseSchema

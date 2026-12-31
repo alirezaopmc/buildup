@@ -1,22 +1,37 @@
 import type {
+  AgentInterrupt,
+  AgentRunDetail,
   AgentRunRequest,
   AgentRunResponse,
+  AgentRunStatus,
   AuthResponse,
   AuthUser,
+  BrowserControlTransferResponse,
+  BrowserSession,
   CapabilityQueryRequest,
   CapabilityQueryResponse,
+  Conversation,
+  CreateBrowserSessionRequest,
+  CreateConversationRequest,
   CreatePageRequest,
   DashboardPage,
   DashboardWidgetRecord,
   DiscoverLlmModelsRequest,
   DiscoverLlmModelsResponse,
   LoginRequest,
+  Message,
   PinWidgetRequest,
+  RespondInterruptRequest,
   SaveUserLlmSettingsRequest,
+  SecretInterruptResponseRequest,
+  SecretInterruptResponseResult,
   SourceManifest,
   SourceSummary,
+  StartRunRequest,
+  StartRunResponse,
   UpdateWidgetRequest,
   UserLlmSettings,
+  ViewerTicketResponse,
 } from "@buildup/shared";
 
 export interface SourceDocResponse {
@@ -284,6 +299,194 @@ export function discoverLlmModels(
   });
 }
 
+export function listConversations(): Promise<Conversation[]> {
+  return apiFetch<Conversation[]>("/conversations", {
+    method: "GET",
+  });
+}
+
+export function createConversation(
+  body: CreateConversationRequest = {},
+): Promise<Conversation> {
+  return apiFetch<Conversation>("/conversations", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function deleteConversation(conversationId: string): Promise<void> {
+  return apiFetch<void>(
+    `/conversations/${encodeURIComponent(conversationId)}`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
+export function listConversationMessages(
+  conversationId: string,
+): Promise<Message[]> {
+  return apiFetch<Message[]>(
+    `/conversations/${encodeURIComponent(conversationId)}/messages`,
+    {
+      method: "GET",
+    },
+  );
+}
+
+export function startConversationRun(
+  conversationId: string,
+  body: StartRunRequest,
+): Promise<StartRunResponse> {
+  return apiFetch<StartRunResponse>(
+    `/conversations/${encodeURIComponent(conversationId)}/runs`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export function getRunDetail(runId: string): Promise<AgentRunDetail> {
+  return apiFetch<AgentRunDetail>(`/runs/${encodeURIComponent(runId)}`, {
+    method: "GET",
+  });
+}
+
+export function cancelRun(
+  runId: string,
+): Promise<{ runId: string; status: AgentRunStatus; cancelRequested: true }> {
+  return apiFetch<{
+    runId: string;
+    status: AgentRunStatus;
+    cancelRequested: true;
+  }>(`/runs/${encodeURIComponent(runId)}/cancel`, {
+    method: "POST",
+  });
+}
+
+export function getRunEventsUrl(runId: string, afterSequence?: number): string {
+  const base = `${getApiBaseUrl()}/runs/${encodeURIComponent(runId)}/events`;
+  if (
+    typeof afterSequence === "number" &&
+    Number.isFinite(afterSequence) &&
+    afterSequence > 0
+  ) {
+    return `${base}?afterSequence=${encodeURIComponent(String(Math.floor(afterSequence)))}`;
+  }
+  return base;
+}
+
+export function listRunInterrupts(runId: string): Promise<AgentInterrupt[]> {
+  return apiFetch<AgentInterrupt[]>(
+    `/runs/${encodeURIComponent(runId)}/interrupts`,
+    {
+      method: "GET",
+    },
+  );
+}
+
+export function respondInterrupt(
+  interruptId: string,
+  body: RespondInterruptRequest,
+): Promise<AgentInterrupt> {
+  return apiFetch<AgentInterrupt>(
+    `/interrupts/${encodeURIComponent(interruptId)}/respond`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export function respondSecretInterrupt(
+  interruptId: string,
+  body: SecretInterruptResponseRequest,
+): Promise<SecretInterruptResponseResult> {
+  return apiFetch<SecretInterruptResponseResult>(
+    `/interrupts/${encodeURIComponent(interruptId)}/secret-response`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export function cancelInterrupt(interruptId: string): Promise<AgentInterrupt> {
+  return apiFetch<AgentInterrupt>(
+    `/interrupts/${encodeURIComponent(interruptId)}/cancel`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+export function createBrowserSession(
+  conversationId: string,
+  body: CreateBrowserSessionRequest = { controlOwner: "agent" },
+): Promise<BrowserSession> {
+  return apiFetch<BrowserSession>(
+    `/conversations/${encodeURIComponent(conversationId)}/browser-sessions`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export function getBrowserSession(sessionId: string): Promise<BrowserSession> {
+  return apiFetch<BrowserSession>(
+    `/browser-sessions/${encodeURIComponent(sessionId)}`,
+    {
+      method: "GET",
+    },
+  );
+}
+
+export function acquireBrowserControl(
+  sessionId: string,
+): Promise<BrowserControlTransferResponse> {
+  return apiFetch<BrowserControlTransferResponse>(
+    `/browser-sessions/${encodeURIComponent(sessionId)}/control/acquire`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+export function releaseBrowserControl(
+  sessionId: string,
+): Promise<BrowserControlTransferResponse> {
+  return apiFetch<BrowserControlTransferResponse>(
+    `/browser-sessions/${encodeURIComponent(sessionId)}/control/release`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+export function closeBrowserSession(
+  sessionId: string,
+): Promise<BrowserSession> {
+  return apiFetch<BrowserSession>(
+    `/browser-sessions/${encodeURIComponent(sessionId)}/close`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+export function getBrowserViewerTicket(
+  sessionId: string,
+): Promise<ViewerTicketResponse> {
+  return apiFetch<ViewerTicketResponse>(
+    `/browser-sessions/${encodeURIComponent(sessionId)}/viewer`,
+    {
+      method: "GET",
+    },
+  );
+}
+
 export const apiClient = {
   login,
   logout,
@@ -305,4 +508,22 @@ export const apiClient = {
   saveLlmSettings,
   deleteLlmSettings,
   discoverLlmModels,
+  listConversations,
+  createConversation,
+  deleteConversation,
+  listConversationMessages,
+  startConversationRun,
+  getRunDetail,
+  cancelRun,
+  getRunEventsUrl,
+  listRunInterrupts,
+  respondInterrupt,
+  respondSecretInterrupt,
+  cancelInterrupt,
+  createBrowserSession,
+  getBrowserSession,
+  acquireBrowserControl,
+  releaseBrowserControl,
+  closeBrowserSession,
+  getBrowserViewerTicket,
 };

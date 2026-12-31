@@ -114,6 +114,18 @@ export class AppConfigService {
     return this.config.browserSessionDefaultTtlSeconds;
   }
 
+  get browserGatewayPublicWsUrl(): string {
+    return this.config.browserGatewayPublicWsUrl;
+  }
+
+  get viewerTicketSecret(): string {
+    return this.config.viewerTicketSecret;
+  }
+
+  get viewerTicketTtlSeconds(): number {
+    return this.config.viewerTicketTtlSeconds;
+  }
+
   get allowPrivateBrowserUrls(): boolean {
     return this.config.allowPrivateBrowserUrls;
   }

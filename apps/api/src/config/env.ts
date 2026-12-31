@@ -64,6 +64,12 @@ const EnvSchema = z.object({
     .int()
     .positive()
     .default(1_800),
+  BROWSER_GATEWAY_PUBLIC_WS_URL: z
+    .string()
+    .min(1)
+    .default("ws://127.0.0.1:10079/ws"),
+  VIEWER_TICKET_SECRET: z.string().optional(),
+  VIEWER_TICKET_TTL_SECONDS: z.coerce.number().int().positive().default(120),
   ALLOW_PRIVATE_BROWSER_URLS: z.string().optional(),
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(500),
   OUTBOX_DISABLED: z.string().optional(),
@@ -101,6 +107,9 @@ export interface AppConfig {
   s3ForcePathStyle: boolean;
   browserWorkerHeartbeatTimeoutMs: number;
   browserSessionDefaultTtlSeconds: number;
+  browserGatewayPublicWsUrl: string;
+  viewerTicketSecret: string;
+  viewerTicketTtlSeconds: number;
   allowPrivateBrowserUrls: boolean;
   outboxPollIntervalMs: number;
   outboxDisabled: boolean;
@@ -164,6 +173,21 @@ export function loadEnv(): AppConfig {
     );
   }
 
+  const viewerTicketSecret = data.VIEWER_TICKET_SECRET?.trim()
+    ? data.VIEWER_TICKET_SECRET.trim()
+    : createHash("sha256")
+        .update(`${data.JWT_SECRET}:viewer-ticket`)
+        .digest("hex");
+
+  if (
+    data.VIEWER_TICKET_SECRET?.trim() &&
+    data.VIEWER_TICKET_SECRET.trim().length < 32
+  ) {
+    throw new Error(
+      "Invalid environment configuration: VIEWER_TICKET_SECRET must be at least 32 characters long",
+    );
+  }
+
   const s3Endpoint = data.S3_ENDPOINT?.trim() || undefined;
   const s3ForcePathStyleRaw = data.S3_FORCE_PATH_STYLE?.trim().toLowerCase();
   const s3ForcePathStyle =
@@ -207,6 +231,9 @@ export function loadEnv(): AppConfig {
     s3ForcePathStyle,
     browserWorkerHeartbeatTimeoutMs: data.BROWSER_WORKER_HEARTBEAT_TIMEOUT_MS,
     browserSessionDefaultTtlSeconds: data.BROWSER_SESSION_DEFAULT_TTL_SECONDS,
+    browserGatewayPublicWsUrl: data.BROWSER_GATEWAY_PUBLIC_WS_URL,
+    viewerTicketSecret,
+    viewerTicketTtlSeconds: data.VIEWER_TICKET_TTL_SECONDS,
     allowPrivateBrowserUrls: data.ALLOW_PRIVATE_BROWSER_URLS === "true",
     outboxPollIntervalMs: data.OUTBOX_POLL_INTERVAL_MS,
     outboxDisabled: data.OUTBOX_DISABLED === "true",

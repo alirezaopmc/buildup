@@ -668,14 +668,26 @@ export class BrowserSessionManager {
 
       case "screenshot": {
         const p = ScreenshotPayloadSchema.parse(cmd.payload);
+        const format = p.format ?? "png";
+        const isJpeg = format === "jpeg";
         const buffer = await page.screenshot({
-          type: "png",
+          type: format,
           fullPage: p.fullPage,
+          ...(isJpeg ? { quality: p.quality ?? 65 } : {}),
         });
+        const viewport = page.viewportSize();
         return {
           ...base,
           status: "completed",
-          result: { byteLength: buffer.byteLength, fullPage: p.fullPage },
+          result: {
+            byteLength: buffer.byteLength,
+            fullPage: p.fullPage,
+            format,
+            mimeType: isJpeg ? "image/jpeg" : "image/png",
+            ...(viewport
+              ? { width: viewport.width, height: viewport.height }
+              : {}),
+          },
           screenshotBase64: buffer.toString("base64"),
           currentUrl: safePageUrl(page),
           pageTitle: await safePageTitle(page),
