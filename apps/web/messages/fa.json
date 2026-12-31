@@ -135,7 +135,9 @@
     "allPages": "همه صفحات",
     "openPage": "مشاهده صفحه",
     "backToPages": "بازگشت به صفحات",
-    "removeWidget": "برداشتن از صفحه"
+    "removeWidget": "برداشتن از صفحه",
+    "removeWidgetConfirmTitle": "برداشتن ویجت از صفحه؟",
+    "removeWidgetConfirmDescription": "ویجت «{title}» از این صفحه برداشته می‌شود."
   },
   "copilot": {
     "title": "دستیار تحلیلی",
