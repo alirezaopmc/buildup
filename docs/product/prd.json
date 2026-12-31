@@ -190,7 +190,12 @@
       "title": "Demo manager login & Postgres sessions",
       "description": "Authenticate a seeded demo manager account with HTTP-only server-side sessions persisted in Postgres.",
       "priority": "P0",
-      "user_flows": []
+      "user_flows": [
+        {
+          "id": "UF-F-buildup.auth.001",
+          "spec": "docs/flows/auth/login.md"
+        }
+      ]
     },
     {
       "id": "F-buildup.sources.001",
@@ -222,7 +227,12 @@
       "title": "Multi-page workspace, CopilotKit & widget registry",
       "description": "Provide pre-built Overview plus custom Postgres-persisted pages, CopilotKit assistant panel, and tokenized Recharts + @manovaspace/ui widget renderers.",
       "priority": "P0",
-      "user_flows": []
+      "user_flows": [
+        {
+          "id": "UF-F-buildup.dashboards.001",
+          "spec": "docs/flows/dashboards/workspace-and-copilot.md"
+        }
+      ]
     },
     {
       "id": "F-buildup.dashboards.002",
@@ -230,7 +240,12 @@
       "title": "Domain Context inspector drawer",
       "description": "Display active source status (live/snapshot), sitemap routes, read-only capabilities, and markdown context docs for transparency.",
       "priority": "P1",
-      "user_flows": []
+      "user_flows": [
+        {
+          "id": "UF-F-buildup.dashboards.002",
+          "spec": "docs/flows/dashboards/domain-context-inspector.md"
+        }
+      ]
     }
   ],
   "risks": [
@@ -242,9 +257,8 @@
     "NestJS API departs from Manova default Go backend standard (ADR-072); revisit in OQ-arch.1 post-hackathon."
   ],
   "open_questions": [
-    "OQ-arch.1: Finalize Caddy /api proxy routing and long-term Go vs NestJS alignment (Drizzle ORM confirmed).",
-    "OQ-sources.1: Confirm Fryto read-only API endpoints, response schemas, and the 5 hero manager demo prompts.",
-    "OQ-llm.1: Select exact OpenAI-compatible base URL and model ID for the hackathon runtime.",
+    "OQ-arch.1: Post-hackathon Go vs NestJS alignment (Drizzle ORM and Caddy /api/* proxy confirmed).",
+    "OQ-sources.1: Fryto has no dedicated read-only API; capture live SPA Fetch/XHR endpoints alongside snapshot-backed adapter.",
     "OQ-brand.1: Primary brand color, logo, and final Persian/English copy.",
     "OQ-infra.1: License (MIT vs proprietary), CODEOWNERS, and permanent port/Caddy registration."
   ]

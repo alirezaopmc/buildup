@@ -59,12 +59,12 @@ Each feature uses a stable ID (`F-buildup.<module>.<number>`) linked across flow
 | `shell` | `F-buildup.shell.001` | Bilingual app shell & landing | P0 | Scaffolded | [UF-F-buildup.shell.001](../flows/shell/landing.md) |
 | `shell` | `F-buildup.shell.002` | Locale (`fa`/`en`) & theme switching | P0 | Scaffolded | [UF-F-buildup.shell.002](../flows/shell/locale-and-theme.md) |
 | `api` | `F-buildup.api.001` | NestJS API skeleton & health endpoint | P0 | Scaffolded | [IA](information-architecture.md) · [ADR-002](../decisions/002-monorepo-with-nestjs.md) |
-| `auth` | `F-buildup.auth.001` | Demo manager login & Postgres sessions | P0 | Specified | [Architecture](../architecture.md#6-generative-ui--manager-workspace) · Flow TBD |
+| `auth` | `F-buildup.auth.001` | Demo manager login & Postgres sessions | P0 | Specified | [UF-F-buildup.auth.001](../flows/auth/login.md) |
 | `sources` | `F-buildup.sources.001` | Domain Pack loader, deterministic manifest & `read_domain_doc` | P0 | Specified | [Architecture](../architecture.md#4-handling-diverse-business-domains-domain-packs) · [ADR-003](../decisions/003-domain-pack-and-generative-ui-architecture.md) |
 | `sources` | `F-buildup.sources.002` | Fryto read-only HTTP adapter with cached snapshot fallback | P0 | Specified | [Architecture](../architecture.md#3-source-connection--auth-adapter-layer) · Flow TBD |
 | `agent` | `F-buildup.agent.001` | OpenAI-compatible agent orchestrator & Zod `WidgetSpec` validator | P0 | Specified | [Architecture](../architecture.md#6-generative-ui--manager-workspace) · Flow TBD |
-| `dashboards` | `F-buildup.dashboards.001` | Multi-page workspace, CopilotKit assistant & tokenized widget registry | P0 | Specified | [Architecture](../architecture.md#6-generative-ui--manager-workspace) · Flow TBD |
-| `dashboards` | `F-buildup.dashboards.002` | Domain Context inspector drawer (sitemap, capabilities, pack docs) | P1 | Specified | [Architecture](../architecture.md#4-handling-diverse-business-domains-domain-packs) · Flow TBD |
+| `dashboards` | `F-buildup.dashboards.001` | Multi-page workspace, CopilotKit assistant & tokenized widget registry | P0 | Specified | [UF-F-buildup.dashboards.001](../flows/dashboards/workspace-and-copilot.md) |
+| `dashboards` | `F-buildup.dashboards.002` | Domain Context inspector drawer (sitemap, capabilities, pack docs) | P1 | Specified | [UF-F-buildup.dashboards.002](../flows/dashboards/domain-context-inspector.md) |
 
 ## 5. User stories
 

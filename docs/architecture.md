@@ -349,7 +349,7 @@ sequenceDiagram
 
 | ID | Item | Next action |
 | --- | --- | --- |
-| `OQ-arch.1` | Finalize Caddy `/api` reverse-proxy snippet and post-hackathon Go vs NestJS note (**Drizzle ORM confirmed**) | Confirm before production proxy setup |
-| `OQ-sources.1` | Exact Fryto read-only endpoints, response shapes, and 5 hero manager demo prompts | Inspect `https://fryto.falak.demo.manova.space/` (or its repo/OpenAPI) |
-| `OQ-llm.1` | Pick default `OPENAI_MODEL` (AvalAI endpoint `https://api.avalai.ir/v1` verified live with `gpt-4o-mini` tool calling; align `.env` keys `API_KEY`/`BASE_URL` → `OPENAI_*` or support both) | Choose model for Persian (`fa`) tool calling |
+| `OQ-arch.1` | Post-hackathon Go vs NestJS alignment (ADR-072). *(Drizzle ORM and Caddy `/api/*` proxy decided: `DEC-data.1`, `DEC-arch.3`.)* | Revisit post-hackathon |
+| `OQ-sources.1` | Fryto has no dedicated read-only API (`DEC-sources.2`); wire live SPA endpoints alongside snapshot-backed adapter | Capture Fetch/XHR when ready |
+| `OQ-llm.1` | **Resolved** (`DEC-llm.2`): default `gpt-6-luna` on AvalAI (`gpt-5.4-mini` upgrade swap); support `OPENAI_*` with fallback to `API_KEY`/`BASE_URL`/`MODEL` | Override via `.env` as needed |
 | `OQ-brand.1` | Final brand seed color & logo/copy polish | Optional for hackathon |
