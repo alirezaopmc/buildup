@@ -7,8 +7,13 @@ export default async function AssistantThreadRedirectPage({
 }: {
   params: Promise<{ locale: string; threadId: string }>;
 }) {
-  const { locale } = await params;
+  const { locale, threadId } = await params;
   setRequestLocale(locale);
 
-  redirect({ href: "/workspace/agent", locale });
+  const trimmed = threadId.trim();
+  const href = trimmed
+    ? `/workspace/agent?conversation=${encodeURIComponent(trimmed)}`
+    : "/workspace/agent";
+
+  redirect({ href, locale });
 }

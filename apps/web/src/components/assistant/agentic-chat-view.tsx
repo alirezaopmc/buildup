@@ -62,7 +62,7 @@ import {
 } from "react";
 
 import { useWorkspace } from "@/components/workspace/workspace-context";
-import { Link, useRouter } from "@/i18n/navigation";
+import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import {
   apiClient,
   cancelRun,
@@ -91,6 +91,23 @@ interface LiveToolActivity {
 type CreatedOutputItem =
   | { kind: "page"; title: string; slug: string }
   | { kind: "source"; id: string; name: string };
+
+interface SendPromptOptions {
+  sourceId?: string;
+  title?: string;
+  forceNew?: boolean;
+  clearUrlParams?: string[];
+}
+
+function getRunErrorMessage(
+  error: Record<string, unknown> | null | undefined,
+  fallback: string,
+): string {
+  if (error && typeof error.message === "string" && error.message.trim()) {
+    return error.message.trim();
+  }
+  return fallback;
+}
 
 const ACTIVE_STATUS_SET = new Set<AgentRunStatus>(ACTIVE_AGENT_RUN_STATUSES);
 
@@ -140,14 +157,21 @@ function extractMessageText(message: Message): string {
 function PromptQuerySync({
   onPrompt,
   onSourceLaunch,
+  onConversationParam,
 }: {
   onPrompt: (prompt: string) => void;
   onSourceLaunch: (sourceId: string) => void;
+  onConversationParam: (conversationId: string | null) => void;
 }) {
   const searchParams = useSearchParams();
   const prompt = searchParams.get("prompt");
   const sourceId = searchParams.get("sourceId");
   const autoStart = searchParams.get("autoStart");
+  const conversation = searchParams.get("conversation")?.trim() || null;
+
+  useEffect(() => {
+    onConversationParam(conversation);
+  }, [conversation, onConversationParam]);
 
   useEffect(() => {
     if (prompt?.trim()) {
@@ -352,6 +376,7 @@ export function AgenticChatView() {
   const isFa = locale === "fa";
   const t = useTranslations("assistant");
   const tCommon = useTranslations("common");
+  const pathname = usePathname();
   const router = useRouter();
   const {
     refreshWorkspace,
@@ -376,6 +401,7 @@ export function AgenticChatView() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [messagesError, setMessagesError] = useState<string | null>(null);
+  const [messagesReloadNonce, setMessagesReloadNonce] = useState(0);
 
   const [activeRun, setActiveRun] = useState<AgentRunDetail | null>(null);
   const [interrupts, setInterrupts] = useState<AgentInterrupt[]>([]);
@@ -393,12 +419,20 @@ export function AgenticChatView() {
   const [creatingConv, setCreatingConv] = useState(false);
   const [cancellingRun, setCancellingRun] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [failedQuery, setFailedQuery] = useState<{
+    text: string;
+    options?: SendPromptOptions;
+  } | null>(null);
 
   const seenSequencesRef = useRef<Set<number>>(new Set());
   const lastSequenceRef = useRef<number>(0);
+  const streamingEpochRef = useRef<number>(0);
   const activeRunIdRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const conversationsRef = useRef<Conversation[]>([]);
+  const lastWrittenUrlConvRef = useRef<string | null | undefined>(undefined);
+  const initialLoadDoneRef = useRef(false);
+  const sendingRef = useRef(false);
   const streamStateRef = useRef<
     "idle" | "connecting" | "streaming" | "reconnecting" | "error"
   >("idle");
@@ -429,6 +463,81 @@ export function AgenticChatView() {
   }, [streamState]);
 
   useEffect(() => {
+    sendingRef.current = sending;
+  }, [sending]);
+
+  const updateConversationUrl = useCallback(
+    (
+      conversationId: string | null,
+      mode: "push" | "replace" = "replace",
+      options?: { clearParams?: string[] },
+    ) => {
+      const params = new URLSearchParams(
+        typeof window !== "undefined" ? window.location.search : "",
+      );
+      let clearedAny = false;
+      if (options?.clearParams) {
+        for (const key of options.clearParams) {
+          if (params.has(key)) {
+            params.delete(key);
+            clearedAny = true;
+          }
+        }
+      }
+      const currentParam = params.get("conversation")?.trim() || null;
+      if (currentParam === conversationId && !clearedAny) {
+        return;
+      }
+      if (conversationId) {
+        params.set("conversation", conversationId);
+      } else {
+        params.delete("conversation");
+      }
+      lastWrittenUrlConvRef.current = conversationId;
+      const query = params.toString();
+      router[mode](query ? `${pathname}?${query}` : pathname, {
+        scroll: false,
+      });
+    },
+    [pathname, router],
+  );
+
+  const selectConversation = useCallback(
+    (
+      conversationId: string | null,
+      mode: "push" | "replace" = "replace",
+      options?: { clearParams?: string[] },
+    ) => {
+      selectedIdRef.current = conversationId;
+      setSelectedId(conversationId);
+      updateConversationUrl(conversationId, mode, options);
+    },
+    [updateConversationUrl],
+  );
+
+  const handleConversationParamFromUrl = useCallback(
+    (conversationId: string | null) => {
+      if (!initialLoadDoneRef.current) {
+        return;
+      }
+      if (lastWrittenUrlConvRef.current !== undefined) {
+        if (conversationId === lastWrittenUrlConvRef.current) {
+          lastWrittenUrlConvRef.current = undefined;
+        }
+        return;
+      }
+      if (!conversationId || conversationId === selectedIdRef.current) {
+        return;
+      }
+      if (conversationsRef.current.some((item) => item.id === conversationId)) {
+        selectedIdRef.current = conversationId;
+        setSelectedId(conversationId);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
     void apiClient
       .getLlmSettings()
       .then((data) => setLlmSettings(data))
@@ -447,17 +556,44 @@ export function AgenticChatView() {
       setLoadingConversations(true);
       setConversationsError(null);
       try {
+        const search = new URLSearchParams(
+          typeof window !== "undefined" ? window.location.search : "",
+        );
+        const urlConvId = search.get("conversation")?.trim() || undefined;
+        const isAutoStartSource =
+          Boolean(search.get("sourceId")?.trim()) &&
+          search.get("autoStart")?.trim() === "1";
+
         const list = await listConversations();
+        conversationsRef.current = list;
         setConversations(list);
-        setSelectedId((current) => {
-          if (preferredId && list.some((item) => item.id === preferredId)) {
-            return preferredId;
-          }
-          if (current && list.some((item) => item.id === current)) {
-            return current;
-          }
-          return list[0]?.id ?? null;
-        });
+
+        if (isAutoStartSource) {
+          initialLoadDoneRef.current = true;
+          return;
+        }
+
+        const targetCandidate =
+          preferredId ?? urlConvId ?? selectedIdRef.current ?? undefined;
+        const matched = targetCandidate
+          ? list.find((item) => item.id === targetCandidate)
+          : undefined;
+        const resolvedId = matched?.id ?? list[0]?.id ?? null;
+
+        if (
+          !initialLoadDoneRef.current &&
+          urlConvId &&
+          !matched &&
+          !preferredId
+        ) {
+          toast({
+            variant: "destructive",
+            title: t("errors.conversationNotFound"),
+          });
+        }
+
+        initialLoadDoneRef.current = true;
+        selectConversation(resolvedId, "replace");
       } catch (err) {
         setConversationsError(
           err instanceof Error ? err.message : t("errors.loadConversations"),
@@ -466,20 +602,37 @@ export function AgenticChatView() {
         setLoadingConversations(false);
       }
     },
-    [t],
+    [selectConversation, t],
   );
 
   useEffect(() => {
     void loadConversationsList();
   }, [loadConversationsList]);
 
-  const refreshMessages = useCallback(async (conversationId: string) => {
-    const data = await listConversationMessages(conversationId);
-    if (selectedIdRef.current === conversationId) {
-      setMessages(data);
-    }
-    return data;
-  }, []);
+  const refreshMessages = useCallback(
+    async (
+      conversationId: string,
+      options?: {
+        clearStreamingForRunId?: string;
+        clearStreamingEpoch?: number;
+      },
+    ) => {
+      const data = await listConversationMessages(conversationId);
+      if (selectedIdRef.current === conversationId) {
+        setMessages(data);
+        if (
+          options?.clearStreamingForRunId &&
+          activeRunIdRef.current === options.clearStreamingForRunId &&
+          (options.clearStreamingEpoch === undefined ||
+            streamingEpochRef.current === options.clearStreamingEpoch)
+        ) {
+          setStreamingText("");
+        }
+      }
+      return data;
+    },
+    [],
+  );
 
   const refreshInterrupts = useCallback(async (runId: string) => {
     try {
@@ -492,17 +645,20 @@ export function AgenticChatView() {
     }
   }, []);
 
-  // Load selected conversation's messages, active run, and interrupts.
+  // Load selected conversation's messages, active/failed run, and interrupts.
   useEffect(() => {
+    void messagesReloadNonce;
     if (!selectedId) {
       setMessages([]);
       setActiveRun(null);
       setInterrupts([]);
       setStreamingText("");
+      streamingEpochRef.current += 1;
       setLiveTools([]);
       setCreatedOutputs([]);
       setStreamState("idle");
       setStreamError(null);
+      setFailedQuery(null);
       seenSequencesRef.current = new Set();
       lastSequenceRef.current = 0;
       return;
@@ -512,6 +668,7 @@ export function AgenticChatView() {
     setLoadingMessages(true);
     setMessagesError(null);
     setActionError(null);
+    setFailedQuery(null);
     setStreamingText("");
     setLiveTools([]);
     setInterrupts([]);
@@ -527,18 +684,33 @@ export function AgenticChatView() {
         if (cancelled) return;
         setMessages(msgs);
 
+        if (sendingRef.current) {
+          return;
+        }
+
         const conv = conversationsRef.current.find(
           (item) => item.id === selectedId,
         );
-        if (conv?.activeRunId) {
-          const [detail, runInterrupts] = await Promise.all([
-            getRunDetail(conv.activeRunId).catch(() => null),
-            listRunInterrupts(conv.activeRunId).catch(
-              () => [] as AgentInterrupt[],
-            ),
-          ]);
-          if (cancelled) return;
-          if (detail) {
+        let lastMessageRunId: string | null = null;
+        for (let i = msgs.length - 1; i >= 0; i -= 1) {
+          const runId = msgs[i]?.runId;
+          if (runId) {
+            lastMessageRunId = runId;
+            break;
+          }
+        }
+
+        const targetRunId = conv?.activeRunId ?? lastMessageRunId;
+        if (targetRunId) {
+          const detail = await getRunDetail(targetRunId).catch(() => null);
+          if (cancelled || sendingRef.current) return;
+
+          if (
+            detail &&
+            (Boolean(conv?.activeRunId) ||
+              isActiveRunStatus(detail.status) ||
+              detail.status === "failed")
+          ) {
             setActiveRun(detail);
             setLiveTools(
               detail.toolExecutions.map((tool) => ({
@@ -552,8 +724,19 @@ export function AgenticChatView() {
                       : "running",
               })),
             );
+
+            if (detail.status === "failed") {
+              setStreamError(
+                getRunErrorMessage(detail.error, t("errors.runFailed")),
+              );
+            } else if (isActiveRunStatus(detail.status)) {
+              const runInterrupts = await listRunInterrupts(detail.id).catch(
+                () => [] as AgentInterrupt[],
+              );
+              if (cancelled || sendingRef.current) return;
+              setInterrupts(runInterrupts);
+            }
           }
-          setInterrupts(runInterrupts);
         }
       } catch (err) {
         if (cancelled) return;
@@ -570,7 +753,7 @@ export function AgenticChatView() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, t]);
+  }, [selectedId, messagesReloadNonce, t]);
 
   const activeRunId = activeRun?.id ?? null;
   const activeRunStatus = activeRun?.status ?? null;
@@ -611,6 +794,7 @@ export function AgenticChatView() {
           break;
 
         case "TEXT_MESSAGE_START":
+          streamingEpochRef.current += 1;
           setStreamingText("");
           break;
 
@@ -620,15 +804,18 @@ export function AgenticChatView() {
           }
           break;
 
-        case "TEXT_MESSAGE_END":
-          if (selectedIdRef.current) {
-            void refreshMessages(selectedIdRef.current).then(() => {
-              if (!cancelled) {
-                setStreamingText("");
-              }
-            });
+        case "TEXT_MESSAGE_END": {
+          const targetConvId = selectedIdRef.current;
+          const targetRunId = envelope.runId;
+          const targetEpoch = streamingEpochRef.current;
+          if (targetConvId) {
+            void refreshMessages(targetConvId, {
+              clearStreamingForRunId: targetRunId,
+              clearStreamingEpoch: targetEpoch,
+            }).catch(() => {});
           }
           break;
+        }
 
         case "TOOL_CALL_START": {
           const toolId = envelope.toolCallId ?? envelope.eventId;
@@ -726,35 +913,45 @@ export function AgenticChatView() {
           break;
         }
 
-        case "RUN_FINISHED":
+        case "RUN_FINISHED": {
           reachedTerminal = true;
+          const targetConvId = selectedIdRef.current;
+          const targetRunId = envelope.runId;
+          const targetEpoch = streamingEpochRef.current;
           setActiveRun((prev) =>
-            prev && prev.id === envelope.runId
+            prev && prev.id === targetRunId
               ? { ...prev, status: "completed" }
               : prev,
           );
           setConversations((prev) =>
             prev.map((item) =>
-              item.activeRunId === envelope.runId
+              item.activeRunId === targetRunId
                 ? { ...item, activeRunId: null }
                 : item,
             ),
           );
           void refreshWorkspace();
-          if (selectedIdRef.current) {
-            void refreshMessages(selectedIdRef.current).then(() => {
-              if (!cancelled) setStreamingText("");
-            });
+          if (targetConvId) {
+            void refreshMessages(targetConvId, {
+              clearStreamingForRunId: targetRunId,
+              clearStreamingEpoch: targetEpoch,
+            }).catch(() => {});
+          } else if (
+            activeRunIdRef.current === targetRunId &&
+            streamingEpochRef.current === targetEpoch
+          ) {
+            setStreamingText("");
           }
-          void refreshInterrupts(envelope.runId);
-          void getRunDetail(envelope.runId)
+          void refreshInterrupts(targetRunId);
+          void getRunDetail(targetRunId)
             .then((detail) => {
-              if (!cancelled && activeRunIdRef.current === envelope.runId) {
+              if (!cancelled && activeRunIdRef.current === targetRunId) {
                 setActiveRun(detail);
               }
             })
             .catch(() => {});
           break;
+        }
 
         case "RUN_ERROR":
           reachedTerminal = true;
@@ -895,10 +1092,18 @@ export function AgenticChatView() {
           if (!isActiveRunStatus(detail.status)) {
             reachedTerminal = true;
             setStreamState("idle");
-            if (selectedIdRef.current) {
-              void refreshMessages(selectedIdRef.current).then(() => {
-                if (!cancelled) setStreamingText("");
-              });
+            const targetConvId = selectedIdRef.current;
+            const targetEpoch = streamingEpochRef.current;
+            if (targetConvId) {
+              void refreshMessages(targetConvId, {
+                clearStreamingForRunId: activeRunId,
+                clearStreamingEpoch: targetEpoch,
+              }).catch(() => {});
+            } else if (
+              activeRunIdRef.current === activeRunId &&
+              streamingEpochRef.current === targetEpoch
+            ) {
+              setStreamingText("");
             }
             void refreshInterrupts(activeRunId);
             return;
@@ -947,20 +1152,36 @@ export function AgenticChatView() {
   ]);
 
   useEffect(() => {
-    if (messages.length > 0 || streamingText || liveTools.length > 0) {
+    if (
+      messages.length > 0 ||
+      streamingText ||
+      liveTools.length > 0 ||
+      actionError ||
+      streamError ||
+      activeRun?.status === "failed"
+    ) {
       messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages.length, streamingText, liveTools.length]);
+  }, [
+    messages.length,
+    streamingText,
+    liveTools.length,
+    actionError,
+    streamError,
+    activeRun?.status,
+  ]);
 
   async function handleNewConversation() {
     if (creatingConv) return;
     setCreatingConv(true);
     setActionError(null);
+    setFailedQuery(null);
     setHistoryOpen(false);
     try {
       const created = await createConversation();
+      conversationsRef.current = [created, ...conversationsRef.current];
       setConversations((prev) => [created, ...prev]);
-      setSelectedId(created.id);
+      selectConversation(created.id, "push");
       textareaRef.current?.focus();
     } catch (err) {
       setActionError(
@@ -976,15 +1197,17 @@ export function AgenticChatView() {
     const targetId = deleteTargetId;
     setDeleteTargetId(null);
     setActionError(null);
+    setFailedQuery(null);
     try {
       await deleteConversation(targetId);
-      setConversations((prev) => {
-        const next = prev.filter((item) => item.id !== targetId);
-        if (selectedId === targetId) {
-          setSelectedId(next[0]?.id ?? null);
-        }
-        return next;
-      });
+      const nextConversations = conversationsRef.current.filter(
+        (item) => item.id !== targetId,
+      );
+      conversationsRef.current = nextConversations;
+      setConversations(nextConversations);
+      if (selectedIdRef.current === targetId) {
+        selectConversation(nextConversations[0]?.id ?? null, "replace");
+      }
       toast({ title: t("conversations.deletedToast") });
     } catch (err) {
       setActionError(
@@ -994,23 +1217,24 @@ export function AgenticChatView() {
   }
 
   const sendPrompt = useCallback(
-    async (
-      rawText: string,
-      options?: { sourceId?: string; title?: string; forceNew?: boolean },
-    ) => {
+    async (rawText: string, options?: SendPromptOptions) => {
       const text = rawText.trim();
       if (!text || sending || isActiveRunStatus(activeRun?.status)) return;
 
+      sendingRef.current = true;
       setSending(true);
       setActionError(null);
+      setFailedQuery(null);
       setStreamError(null);
       setStreamingText("");
+      streamingEpochRef.current += 1;
       setLiveTools([]);
       setInterrupts([]);
       setCreatedOutputs([]);
       seenSequencesRef.current = new Set();
       lastSequenceRef.current = 0;
 
+      let createdConversationId: string | null = null;
       try {
         let conversationId = options?.forceNew ? null : selectedId;
         if (!conversationId) {
@@ -1018,8 +1242,14 @@ export function AgenticChatView() {
           const created = await createConversation(
             explicitTitle ? { title: explicitTitle } : undefined,
           );
+          createdConversationId = created.id;
+          conversationsRef.current = [created, ...conversationsRef.current];
           setConversations((prev) => [created, ...prev]);
-          setSelectedId(created.id);
+          selectConversation(
+            created.id,
+            options?.forceNew ? "replace" : "push",
+            { clearParams: options?.clearUrlParams },
+          );
           conversationId = created.id;
         }
 
@@ -1059,14 +1289,29 @@ export function AgenticChatView() {
         const detail = await getRunDetail(started.runId);
         setActiveRun(detail);
       } catch (err) {
+        setFailedQuery({
+          text,
+          options:
+            createdConversationId && options?.forceNew
+              ? { ...options, forceNew: false }
+              : options,
+        });
         setActionError(
           err instanceof Error ? err.message : t("errors.sendMessage"),
         );
       } finally {
+        sendingRef.current = false;
         setSending(false);
       }
     },
-    [activeRun?.status, refreshMessages, selectedId, sending, t],
+    [
+      activeRun?.status,
+      refreshMessages,
+      selectConversation,
+      selectedId,
+      sending,
+      t,
+    ],
   );
 
   const handleSourceLaunchFromUrl = useCallback(
@@ -1087,17 +1332,17 @@ export function AgenticChatView() {
           }
         }
         setActiveSourceId(source.id);
-        router.replace("/workspace/agent", { scroll: false });
         const sourceTitle =
           source.name[locale] || source.name.fa || source.name.en;
         await sendPrompt(buildSourceConnectPrompt(source, locale), {
           sourceId: source.id,
           title: sourceTitle,
           forceNew: true,
+          clearUrlParams: ["sourceId", "autoStart", "prompt"],
         });
       })();
     },
-    [locale, router, sendPrompt, setActiveSourceId],
+    [locale, sendPrompt, setActiveSourceId],
   );
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
@@ -1202,6 +1447,37 @@ export function AgenticChatView() {
     [t],
   );
 
+  const lastUserMessage = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const msg = messages[i];
+      if (msg && msg.role === "user") {
+        const text = extractMessageText(msg).trim();
+        if (text) return { message: msg, text };
+      }
+    }
+    return null;
+  }, [messages]);
+
+  async function handleRetryFailedQuery() {
+    if (!failedQuery || sending || isActiveRunStatus(activeRun?.status)) {
+      return;
+    }
+    await sendPrompt(failedQuery.text, failedQuery.options);
+  }
+
+  async function handleRetryLastQuery() {
+    if (!lastUserMessage || sending || isActiveRunStatus(activeRun?.status)) {
+      return;
+    }
+    const sourceId = activeRun?.options?.sourceId;
+    await sendPrompt(lastUserMessage.text, sourceId ? { sourceId } : undefined);
+  }
+
+  function handleRetryStream() {
+    setStreamError(null);
+    setStreamNonce((prev) => prev + 1);
+  }
+
   const selectedConversation = conversations.find(
     (item) => item.id === selectedId,
   );
@@ -1226,6 +1502,7 @@ export function AgenticChatView() {
         <PromptQuerySync
           onPrompt={handlePromptFromUrl}
           onSourceLaunch={handleSourceLaunchFromUrl}
+          onConversationParam={handleConversationParamFromUrl}
         />
       </Suspense>
 
@@ -1238,7 +1515,7 @@ export function AgenticChatView() {
           error={conversationsError}
           creating={creatingConv}
           locale={locale}
-          onSelect={setSelectedId}
+          onSelect={(id) => selectConversation(id, "push")}
           onNew={() => void handleNewConversation()}
           onRetry={() => void loadConversationsList()}
           onRequestDelete={setDeleteTargetId}
@@ -1316,36 +1593,6 @@ export function AgenticChatView() {
               isEmptyThread ? "flex-1" : ""
             }`}
           >
-            {actionError ? (
-              <Alert variant="destructive">
-                <div className="flex items-start gap-2.5">
-                  <AlertTriangleIcon
-                    className="mt-0.5 size-4 shrink-0"
-                    aria-hidden
-                  />
-                  <div className="min-w-0 flex-1">
-                    <AlertTitle>{t("errors.title")}</AlertTitle>
-                    <AlertDescription>{actionError}</AlertDescription>
-                  </div>
-                </div>
-              </Alert>
-            ) : null}
-
-            {streamError ? (
-              <Alert variant="destructive">
-                <div className="flex items-start gap-2.5">
-                  <AlertTriangleIcon
-                    className="mt-0.5 size-4 shrink-0"
-                    aria-hidden
-                  />
-                  <div className="min-w-0 flex-1">
-                    <AlertTitle>{t("errors.streamTitle")}</AlertTitle>
-                    <AlertDescription>{streamError}</AlertDescription>
-                  </div>
-                </div>
-              </Alert>
-            ) : null}
-
             {loadingMessages ? (
               <div className="flex flex-col gap-4 py-4">
                 <Skeleton className="ms-auto h-12 w-2/3 rounded-2xl" />
@@ -1369,7 +1616,9 @@ export function AgenticChatView() {
                             type="button"
                             variant="outline"
                             size="sm"
-                            onClick={() => void refreshMessages(selectedId)}
+                            onClick={() =>
+                              setMessagesReloadNonce((prev) => prev + 1)
+                            }
                           >
                             {t("common.retry")}
                           </Button>
@@ -1542,6 +1791,85 @@ export function AgenticChatView() {
               </>
             )}
 
+            {activeRun?.status === "failed" || streamError ? (
+              <Alert variant="destructive">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangleIcon
+                    className="mt-0.5 size-4 shrink-0"
+                    aria-hidden
+                  />
+                  <div className="min-w-0 flex-1">
+                    <AlertTitle>
+                      {activeRun?.status === "failed"
+                        ? t("errors.runFailedTitle")
+                        : t("errors.streamTitle")}
+                    </AlertTitle>
+                    <AlertDescription>
+                      <div className="flex flex-col items-start gap-2">
+                        <span>
+                          {streamError ??
+                            getRunErrorMessage(
+                              activeRun?.error,
+                              t("errors.runFailed"),
+                            )}
+                        </span>
+                        {activeRun?.status === "failed" && lastUserMessage ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={sending || runIsActive}
+                            onClick={() => void handleRetryLastQuery()}
+                          >
+                            {t("common.retry")}
+                          </Button>
+                        ) : streamState === "error" && activeRunId ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={handleRetryStream}
+                          >
+                            {t("common.retry")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </AlertDescription>
+                  </div>
+                </div>
+              </Alert>
+            ) : null}
+
+            {actionError ? (
+              <Alert variant="destructive">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangleIcon
+                    className="mt-0.5 size-4 shrink-0"
+                    aria-hidden
+                  />
+                  <div className="min-w-0 flex-1">
+                    <AlertTitle>{t("errors.title")}</AlertTitle>
+                    <AlertDescription>
+                      <div className="flex flex-col items-start gap-2">
+                        <span>{actionError}</span>
+                        {failedQuery ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={sending || runIsActive}
+                            onClick={() => void handleRetryFailedQuery()}
+                          >
+                            {t("common.retry")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </AlertDescription>
+                  </div>
+                </div>
+              </Alert>
+            ) : null}
+
             <div ref={messagesEndRef} />
           </div>
         </div>
@@ -1665,7 +1993,7 @@ export function AgenticChatView() {
               creating={creatingConv}
               locale={locale}
               onSelect={(id) => {
-                setSelectedId(id);
+                selectConversation(id, "push");
                 setHistoryOpen(false);
               }}
               onNew={() => void handleNewConversation()}

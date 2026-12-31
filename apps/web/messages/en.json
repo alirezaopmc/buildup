@@ -578,6 +578,8 @@
     "errors": {
       "title": "Error",
       "streamTitle": "Live stream error",
+      "runFailedTitle": "Query failed",
+      "conversationNotFound": "This conversation could not be found.",
       "loadConversations": "Failed to load conversations.",
       "loadMessages": "Failed to load message history.",
       "createConversation": "Failed to create conversation.",
