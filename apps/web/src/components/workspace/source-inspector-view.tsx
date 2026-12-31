@@ -482,45 +482,53 @@ export function SourceInspectorView({
         </TabsContent>
 
         <TabsContent value="capabilities" className="mt-2">
-          <section className="flex flex-col gap-3 rounded-2xl border border-border/70 bg-card p-4 text-card-foreground shadow-xs">
-            <div className="flex flex-col gap-0.5">
-              <h3 className="text-sm font-semibold text-foreground">
-                {t("capabilitiesTitle")}
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                {t("readOnlyNote")}
-              </p>
-            </div>
-            <div className="flex flex-col gap-2.5">
-              {manifest.capabilities.map((cap) => (
-                <div
-                  key={cap.capabilityId}
-                  className="flex flex-col gap-1.5 rounded-xl border border-border/60 bg-muted/25 p-3 text-start"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-start text-sm font-medium text-foreground">
-                      {cap.title[locale]}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <Badge variant="secondary">
-                        <span dir="ltr">{cap.httpMethod}</span>
-                      </Badge>
-                      <Badge variant="success">{t("readOnlyBadge")}</Badge>
-                    </div>
-                  </div>
-                  <p className="text-start text-xs leading-relaxed text-muted-foreground">
-                    {cap.description}
-                  </p>
-                  <span
-                    dir="ltr"
-                    className="self-start font-mono text-[11px] text-muted-foreground"
+          {manifest.capabilities.length === 0 ? (
+            <EmptyState
+              icon={<LockIcon className="size-6" aria-hidden />}
+              title={t("emptyTitle")}
+              description={t("emptyDescription")}
+            />
+          ) : (
+            <section className="flex flex-col gap-3 rounded-2xl border border-border/70 bg-card p-4 text-card-foreground shadow-xs">
+              <div className="flex flex-col gap-0.5">
+                <h3 className="text-sm font-semibold text-foreground">
+                  {t("capabilitiesTitle")}
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  {t("readOnlyNote")}
+                </p>
+              </div>
+              <div className="flex flex-col gap-2.5">
+                {manifest.capabilities.map((cap) => (
+                  <div
+                    key={cap.capabilityId}
+                    className="flex flex-col gap-1.5 rounded-xl border border-border/60 bg-muted/25 p-3 text-start"
                   >
-                    {cap.capabilityId}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </section>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-start text-sm font-medium text-foreground">
+                        {cap.title[locale]}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Badge variant="secondary">
+                          <span dir="ltr">{cap.httpMethod}</span>
+                        </Badge>
+                        <Badge variant="success">{t("readOnlyBadge")}</Badge>
+                      </div>
+                    </div>
+                    <p className="text-start text-xs leading-relaxed text-muted-foreground">
+                      {cap.description}
+                    </p>
+                    <span
+                      dir="ltr"
+                      className="self-start font-mono text-[11px] text-muted-foreground"
+                    >
+                      {cap.capabilityId}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </TabsContent>
 
         <TabsContent value="docs" className="mt-2 flex flex-col gap-3">

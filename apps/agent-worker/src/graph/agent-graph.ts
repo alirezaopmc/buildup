@@ -368,6 +368,38 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           res.output.sessionId.length > 0
         ) {
           nextBrowserSessionId = res.output.sessionId;
+          await deps.repository.appendEvent(
+            state.conversationId,
+            state.runId,
+            "browser.session.created",
+            {
+              sessionId: res.output.sessionId,
+              currentUrl: res.output.currentUrl ?? null,
+              pageTitle: res.output.pageTitle ?? null,
+            },
+          );
+        } else if (
+          call.name === "browser.navigate" ||
+          call.name === "browser.click" ||
+          call.name === "browser.switch_page"
+        ) {
+          const eventSessionId =
+            typeof res.output.sessionId === "string" &&
+            res.output.sessionId.length > 0
+              ? res.output.sessionId
+              : nextBrowserSessionId;
+          if (eventSessionId) {
+            await deps.repository.appendEvent(
+              state.conversationId,
+              state.runId,
+              "browser.url.changed",
+              {
+                sessionId: eventSessionId,
+                currentUrl: res.output.currentUrl ?? null,
+                pageTitle: res.output.pageTitle ?? null,
+              },
+            );
+          }
         }
 
         await deps.repository.appendEvent(

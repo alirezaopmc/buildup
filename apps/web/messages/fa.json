@@ -92,7 +92,8 @@
       "overview": "نمای کلی",
       "pages": "صفحات",
       "assistant": "دستیار",
-      "source": "منبع داده"
+      "source": "منبع داده",
+      "settings": "تنظیمات"
     },
     "sourceStatus": {
       "live": "زنده",
@@ -516,6 +517,12 @@
         "error": "خطای اتصال"
       }
     },
+    "outputs": {
+      "pageCreated": "صفحه خروجی ساخته شد",
+      "openPage": "مشاهده صفحه: {title}",
+      "sourceAdded": "منبع اضافه شد",
+      "inspectSource": "بررسی منبع: {name}"
+    },
     "errors": {
       "title": "خطا",
       "streamTitle": "خطا در جریان زنده",
@@ -528,5 +535,59 @@
       "runFailed": "اجرای دستیار با خطا متوقف شد.",
       "streamDisconnected": "اتصال زنده به سرور قطع شد."
     }
+  },
+  "mcpSettings": {
+    "menuItem": "سرورهای MCP",
+    "title": "سرورهای MCP",
+    "description": "سرورهای MCP اختصاصی خود را ثبت و متصل کنید تا دستیار به ابزارهای مجاز دسترسی داشته باشد.",
+    "addServer": "افزودن سرور",
+    "cancel": "انصراف",
+    "save": "ثبت سرور",
+    "saving": "در حال ذخیره...",
+    "loading": "در حال بارگذاری سرورهای MCP...",
+    "retry": "تلاش مجدد",
+    "errorTitle": "خطای MCP",
+    "loadError": "بارگذاری سرورهای MCP ناموفق بود.",
+    "requiredFieldsError": "نام، شناسه (slug) و نشانی سرور الزامی هستند.",
+    "createError": "ثبت سرور MCP ناموفق بود.",
+    "connectError": "اتصال به سرور MCP ناموفق بود.",
+    "disconnectError": "قطع اتصال سرور MCP ناموفق بود.",
+    "deleteError": "حذف سرور MCP ناموفق بود.",
+    "emptyTitle": "سرور MCP ثبت نشده است",
+    "emptyDescription": "برای افزودن ابزارهای بیرونی به دستیار، یک سرور MCP از نوع streamable HTTP ثبت کنید.",
+    "nameLabel": "نام نمایشی",
+    "namePlaceholder": "سرور مستندات",
+    "slugLabel": "شناسه (slug)",
+    "urlLabel": "نشانی سرور",
+    "allowedToolsLabel": "ابزارهای مجاز (اختیاری، با ویرگول جدا کنید)",
+    "tokenPlaceholder": "توکن احراز هویت اختیاری (Bearer)",
+    "tokenHint": "توکن ذخیره شده ({hint})",
+    "noCredentialHint": "بدون توکن احراز هویت",
+    "toolsCount": "{count} ابزار کشف شد:",
+    "connect": "اتصال",
+    "disconnect": "قطع اتصال",
+    "delete": "حذف سرور",
+    "createdToast": "سرور MCP ثبت شد.",
+    "connectedToast": "سرور MCP متصل شد.",
+    "disconnectedToast": "اتصال سرور MCP قطع شد.",
+    "deletedToast": "سرور MCP حذف شد.",
+    "statuses": {
+      "connected": "متصل",
+      "disconnected": "قطع‌شده",
+      "error": "خطا"
+    }
+  },
+  "settingsPage": {
+    "title": "تنظیمات دستیار",
+    "subtitle": "نشانی API سازگار با OpenAI، کلید دسترسی، مدل و سرورهای MCP اختصاصی خود را مدیریت کنید.",
+    "accountTitle": "حساب کاربری",
+    "accountDescription": "تنظیمات مدل زبانی و اتصالات MCP برای هر کاربر به‌صورت مجزا ذخیره می‌شود.",
+    "usernameLabel": "نام کاربری",
+    "emailLabel": "ایمیل",
+    "notConfiguredBadge": "تنظیم‌نشده",
+    "mcpCardTitle": "سرورهای MCP و دستیار",
+    "mcpCardDescription": "ابزارهای بیرونی MCP در دسترس دستیار را مدیریت کنید یا وارد گفت‌وگوی زنده شوید.",
+    "manageMcp": "مدیریت سرورهای MCP",
+    "openAgent": "باز کردن دستیار هوشمند"
   }
 }

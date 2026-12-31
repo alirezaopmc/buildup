@@ -212,5 +212,4 @@ export function toAgUiEnvelope(event: AgentEventRecord): AgUiEnvelope {
 export const TERMINAL_AGENT_EVENT_TYPES = new Set<AgentEventType>([
   "run.completed",
   "run.failed",
-  "run.paused",
 ]);

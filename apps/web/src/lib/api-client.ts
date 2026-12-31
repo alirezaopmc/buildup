@@ -12,15 +12,19 @@ import type {
   BrowserSession,
   CapabilityQueryRequest,
   CapabilityQueryResponse,
+  ConnectMcpServerRequest,
   Conversation,
   CreateBrowserSessionRequest,
   CreateConversationRequest,
+  CreateMcpServerRequest,
   CreatePageRequest,
   DashboardPage,
   DashboardWidgetRecord,
   DiscoverLlmModelsRequest,
   DiscoverLlmModelsResponse,
   LoginRequest,
+  McpConnection,
+  McpServer,
   Message,
   PinWidgetRequest,
   RespondInterruptRequest,
@@ -460,6 +464,17 @@ export function createBrowserSession(
   );
 }
 
+export function listConversationBrowserSessions(
+  conversationId: string,
+): Promise<BrowserSession[]> {
+  return apiFetch<BrowserSession[]>(
+    `/conversations/${encodeURIComponent(conversationId)}/browser-sessions`,
+    {
+      method: "GET",
+    },
+  );
+}
+
 export function getBrowserSession(sessionId: string): Promise<BrowserSession> {
   return apiFetch<BrowserSession>(
     `/browser-sessions/${encodeURIComponent(sessionId)}`,
@@ -513,6 +528,60 @@ export function getBrowserViewerTicket(
   );
 }
 
+export function listMcpServers(): Promise<McpServer[]> {
+  return apiFetch<McpServer[]>("/mcp/servers", {
+    method: "GET",
+  });
+}
+
+export function createMcpServer(
+  body: CreateMcpServerRequest,
+): Promise<McpServer> {
+  return apiFetch<McpServer>("/mcp/servers", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function deleteMcpServer(
+  serverId: string,
+): Promise<{ deleted: true; id: string }> {
+  return apiFetch<{ deleted: true; id: string }>(
+    `/mcp/servers/${encodeURIComponent(serverId)}`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
+export function connectMcpServer(
+  serverId: string,
+  body: ConnectMcpServerRequest = {},
+): Promise<McpConnection> {
+  return apiFetch<McpConnection>(
+    `/mcp/servers/${encodeURIComponent(serverId)}/connect`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export function disconnectMcpServer(serverId: string): Promise<McpConnection> {
+  return apiFetch<McpConnection>(
+    `/mcp/servers/${encodeURIComponent(serverId)}/disconnect`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+export function listMcpConnections(): Promise<McpConnection[]> {
+  return apiFetch<McpConnection[]>("/mcp/connections", {
+    method: "GET",
+  });
+}
+
 export const apiClient = {
   login,
   logout,
@@ -550,9 +619,16 @@ export const apiClient = {
   respondSecretInterrupt,
   cancelInterrupt,
   createBrowserSession,
+  listConversationBrowserSessions,
   getBrowserSession,
   acquireBrowserControl,
   releaseBrowserControl,
   closeBrowserSession,
   getBrowserViewerTicket,
+  listMcpServers,
+  createMcpServer,
+  deleteMcpServer,
+  connectMcpServer,
+  disconnectMcpServer,
+  listMcpConnections,
 };

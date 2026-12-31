@@ -115,6 +115,25 @@ export class BrowserSessionsController {
     return this.sessionManager.createSession(user.id, conversationId, body);
   }
 
+  @Get("conversations/:id/browser-sessions")
+  @ApiOperation({
+    summary: "List active (non-closed) browser sessions for a conversation",
+  })
+  @ApiParam({ name: "id", format: "uuid" })
+  @ApiOkResponse({
+    schema: zodToOpenApiSchema(z.array(BrowserSessionSchema)),
+  })
+  @ApiNotFoundResponse({ description: "Conversation not found" })
+  listConversationSessions(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("id", new ParseUUIDPipe({ version: "4" })) conversationId: string,
+  ): Promise<BrowserSession[]> {
+    return this.sessionManager.listConversationSessions(
+      user.id,
+      conversationId,
+    );
+  }
+
   @Get("browser-sessions/:id")
   @ApiOperation({ summary: "Get browser session status and lease metadata" })
   @ApiParam({ name: "id", format: "uuid" })
