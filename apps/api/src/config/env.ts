@@ -48,6 +48,23 @@ const EnvSchema = z.object({
   SECRETS_ENCRYPTION_KEY: z.string().optional(),
   ALLOW_PRIVATE_LLM_ENDPOINTS: z.string().optional(),
   INTERNAL_WORKER_SECRET: z.string().optional(),
+  S3_ENDPOINT: z.string().optional(),
+  S3_REGION: z.string().min(1).default("us-east-1"),
+  S3_BUCKET: z.string().min(1).default("buildup-artifacts"),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
+  S3_FORCE_PATH_STYLE: z.string().optional(),
+  BROWSER_WORKER_HEARTBEAT_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(30_000),
+  BROWSER_SESSION_DEFAULT_TTL_SECONDS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(1_800),
+  ALLOW_PRIVATE_BROWSER_URLS: z.string().optional(),
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(500),
   OUTBOX_DISABLED: z.string().optional(),
   DEMO_MANAGER_USERNAME: z.string().optional(),
@@ -76,6 +93,15 @@ export interface AppConfig {
   secretsEncryptionKey?: string;
   allowPrivateLlmEndpoints: boolean;
   internalWorkerSecret?: string;
+  s3Endpoint?: string;
+  s3Region: string;
+  s3Bucket: string;
+  s3AccessKeyId?: string;
+  s3SecretAccessKey?: string;
+  s3ForcePathStyle: boolean;
+  browserWorkerHeartbeatTimeoutMs: number;
+  browserSessionDefaultTtlSeconds: number;
+  allowPrivateBrowserUrls: boolean;
   outboxPollIntervalMs: number;
   outboxDisabled: boolean;
   demoManagerUsername?: string;
@@ -138,6 +164,15 @@ export function loadEnv(): AppConfig {
     );
   }
 
+  const s3Endpoint = data.S3_ENDPOINT?.trim() || undefined;
+  const s3ForcePathStyleRaw = data.S3_FORCE_PATH_STYLE?.trim().toLowerCase();
+  const s3ForcePathStyle =
+    s3ForcePathStyleRaw === "true"
+      ? true
+      : s3ForcePathStyleRaw === "false"
+        ? false
+        : Boolean(s3Endpoint);
+
   cachedConfig = {
     databaseUrl: data.DATABASE_URL,
     jwtSecret: data.JWT_SECRET,
@@ -164,6 +199,15 @@ export function loadEnv(): AppConfig {
     secretsEncryptionKey: data.SECRETS_ENCRYPTION_KEY?.trim() || undefined,
     allowPrivateLlmEndpoints: data.ALLOW_PRIVATE_LLM_ENDPOINTS === "true",
     internalWorkerSecret: data.INTERNAL_WORKER_SECRET,
+    s3Endpoint,
+    s3Region: data.S3_REGION,
+    s3Bucket: data.S3_BUCKET,
+    s3AccessKeyId: data.S3_ACCESS_KEY_ID?.trim() || undefined,
+    s3SecretAccessKey: data.S3_SECRET_ACCESS_KEY?.trim() || undefined,
+    s3ForcePathStyle,
+    browserWorkerHeartbeatTimeoutMs: data.BROWSER_WORKER_HEARTBEAT_TIMEOUT_MS,
+    browserSessionDefaultTtlSeconds: data.BROWSER_SESSION_DEFAULT_TTL_SECONDS,
+    allowPrivateBrowserUrls: data.ALLOW_PRIVATE_BROWSER_URLS === "true",
     outboxPollIntervalMs: data.OUTBOX_POLL_INTERVAL_MS,
     outboxDisabled: data.OUTBOX_DISABLED === "true",
     demoManagerUsername: data.DEMO_MANAGER_USERNAME,

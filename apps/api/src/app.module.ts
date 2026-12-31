@@ -3,7 +3,9 @@ import { Module } from "@nestjs/common";
 import { AgentModule } from "./agent/agent.module.js";
 import { AppController } from "./app.controller.js";
 import { AppService } from "./app.service.js";
+import { ArtifactsModule } from "./artifacts/artifacts.module.js";
 import { AuthModule } from "./auth/auth.module.js";
+import { BrowserSessionsModule } from "./browser-sessions/browser-sessions.module.js";
 import { ConfigModule } from "./config/config.module.js";
 import { ConversationsModule } from "./conversations/conversations.module.js";
 import { DbModule } from "./db/db.module.js";
@@ -22,6 +24,7 @@ import { ToolsModule } from "./tools/tools.module.js";
   imports: [
     ConfigModule,
     DbModule,
+    ArtifactsModule,
     QueueModule,
     OutboxModule,
     EventsModule,
@@ -35,6 +38,7 @@ import { ToolsModule } from "./tools/tools.module.js";
     AgentModule,
     ConversationsModule,
     RunsModule,
+    BrowserSessionsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -266,6 +266,141 @@ export const userLlmSettings = pgTable("user_llm_settings", {
     .defaultNow(),
 });
 
+// --- Phase 2: Browser Worker Foundation ---
+
+export const browserWorkers = pgTable("browser_workers", {
+  id: varchar("id", { length: 128 }).primaryKey(),
+  hostname: varchar("hostname", { length: 255 }).notNull(),
+  internalUrl: varchar("internal_url", { length: 500 }).notNull(),
+  status: varchar("status", { length: 24 }).notNull().default("online"),
+  maxSessions: integer("max_sessions").notNull().default(8),
+  activeSessions: integer("active_sessions").notNull().default(0),
+  lastHeartbeatAt: timestamp("last_heartbeat_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const browserSessions = pgTable(
+  "browser_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    workerId: varchar("worker_id", { length: 128 }).references(
+      () => browserWorkers.id,
+      { onDelete: "set null" },
+    ),
+    status: varchar("status", { length: 32 }).notNull().default("starting"),
+    controlOwner: varchar("control_owner", { length: 16 })
+      .notNull()
+      .default("agent"),
+    currentUrl: text("current_url"),
+    pageTitle: varchar("page_title", { length: 512 }),
+    encryptedStorageStateRef: varchar("encrypted_storage_state_ref", {
+      length: 512,
+    }),
+    lastActivityAt: timestamp("last_activity_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("browser_sessions_user_id_idx").on(table.userId),
+    index("browser_sessions_conversation_id_idx").on(table.conversationId),
+    index("browser_sessions_worker_status_idx").on(
+      table.workerId,
+      table.status,
+    ),
+  ],
+);
+
+export const browserControlLeases = pgTable("browser_control_leases", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  sessionId: uuid("session_id")
+    .notNull()
+    .unique()
+    .references(() => browserSessions.id, { onDelete: "cascade" }),
+  owner: varchar("owner", { length: 16 }).notNull().default("agent"),
+  leaseVersion: integer("lease_version").notNull().default(1),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const browserActions = pgTable(
+  "browser_actions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => browserSessions.id, { onDelete: "cascade" }),
+    runId: uuid("run_id").references(() => agentRuns.id, {
+      onDelete: "set null",
+    }),
+    idempotencyKey: varchar("idempotency_key", { length: 255 }).unique(),
+    actor: varchar("actor", { length: 16 }).notNull(),
+    actionType: varchar("action_type", { length: 64 }).notNull(),
+    input: jsonb("input").$type<Record<string, unknown> | null>(),
+    output: jsonb("output").$type<Record<string, unknown> | null>(),
+    status: varchar("status", { length: 24 }).notNull().default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("browser_actions_session_created_idx").on(
+      table.sessionId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const browserArtifacts = pgTable(
+  "browser_artifacts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => browserSessions.id, { onDelete: "cascade" }),
+    type: varchar("type", { length: 32 }).notNull(),
+    objectStorageKey: varchar("object_storage_key", { length: 512 })
+      .notNull()
+      .unique(),
+    contentType: varchar("content_type", { length: 128 }).notNull(),
+    size: integer("size").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("browser_artifacts_session_created_idx").on(
+      table.sessionId,
+      table.createdAt,
+    ),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type RefreshTokenRow = typeof refreshTokens.$inferSelect;
@@ -277,3 +412,8 @@ export type ToolExecutionRow = typeof toolExecutions.$inferSelect;
 export type AgentEventRow = typeof agentEvents.$inferSelect;
 export type OutboxEventRow = typeof outboxEvents.$inferSelect;
 export type UserLlmSettingsRow = typeof userLlmSettings.$inferSelect;
+export type BrowserWorkerRow = typeof browserWorkers.$inferSelect;
+export type BrowserSessionRow = typeof browserSessions.$inferSelect;
+export type BrowserControlLeaseRow = typeof browserControlLeases.$inferSelect;
+export type BrowserActionRow = typeof browserActions.$inferSelect;
+export type BrowserArtifactRow = typeof browserArtifacts.$inferSelect;

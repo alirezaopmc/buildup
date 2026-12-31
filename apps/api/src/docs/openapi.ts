@@ -42,6 +42,14 @@ export function setupApiDocs(app: INestApplication): void {
     )
     .addTag("Conversations", "Durable conversations and agent run queuing")
     .addTag("Runs", "Agent run status, cancellation, and AG-UI SSE replay")
+    .addTag(
+      "Browser Sessions",
+      "Managed browser sessions, control leases, commands, and artifacts",
+    )
+    .addTag(
+      "Internal",
+      "Internal worker-to-API endpoints protected by x-worker-secret",
+    )
     .addTag("Admin", "Role-protected administrative endpoints")
     .build();
 

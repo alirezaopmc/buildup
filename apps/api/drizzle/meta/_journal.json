@@ -22,6 +22,13 @@
       "when": 1798712791761,
       "tag": "0002_user_llm_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798713244126,
+      "tag": "0003_browser_worker",
+      "breakpoints": true
     }
   ]
 }

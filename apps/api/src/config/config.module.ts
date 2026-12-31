@@ -82,6 +82,42 @@ export class AppConfigService {
     return this.config.internalWorkerSecret;
   }
 
+  get s3Endpoint(): string | undefined {
+    return this.config.s3Endpoint;
+  }
+
+  get s3Region(): string {
+    return this.config.s3Region;
+  }
+
+  get s3Bucket(): string {
+    return this.config.s3Bucket;
+  }
+
+  get s3AccessKeyId(): string | undefined {
+    return this.config.s3AccessKeyId;
+  }
+
+  get s3SecretAccessKey(): string | undefined {
+    return this.config.s3SecretAccessKey;
+  }
+
+  get s3ForcePathStyle(): boolean {
+    return this.config.s3ForcePathStyle;
+  }
+
+  get browserWorkerHeartbeatTimeoutMs(): number {
+    return this.config.browserWorkerHeartbeatTimeoutMs;
+  }
+
+  get browserSessionDefaultTtlSeconds(): number {
+    return this.config.browserSessionDefaultTtlSeconds;
+  }
+
+  get allowPrivateBrowserUrls(): boolean {
+    return this.config.allowPrivateBrowserUrls;
+  }
+
   get outboxPollIntervalMs(): number {
     return this.config.outboxPollIntervalMs;
   }

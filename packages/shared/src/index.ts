@@ -17,6 +17,7 @@ export interface HealthResponse {
 
 export * from "./agent.js";
 export * from "./api.js";
+export * from "./browser.js";
 export * from "./domain-pack.js";
 export * from "./events.js";
 export * from "./llm-settings.js";
