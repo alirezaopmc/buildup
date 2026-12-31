@@ -7,6 +7,8 @@ date: 2026-12-31
 
 # ADR-001: Bootstrap stack and conventions
 
+> **Note:** The single-app layout described below is expanded into a Bun workspace monorepo (`apps/web`, `apps/api`, `packages/shared`) in [ADR-002](002-monorepo-web-api-shared.md).
+
 ## Context
 
 Buildup starts as a fresh web application following Manova engineering, UI, and documentation conventions, with Persian (`fa`) as the primary locale, English (`en`) as secondary, and live development hosted at `https://buildup.demo.manova.space`.

@@ -8,7 +8,7 @@
     "last_updated": "31 December 2026"
   },
   "summary": {
-    "text": "Draft PRD scaffold awaiting product brief (OQ-product.1). Defines the bilingual (fa default RTL, en LTR) Next.js 16 foundation and documentation structure following Manova conventions."
+    "text": "Draft PRD scaffold awaiting product brief (OQ-product.1). Defines the Bun workspace monorepo (Next.js 16 bilingual web app, NestJS 12 API, shared TypeScript package) and documentation lifecycle."
   },
   "definition": {
     "personas": [],
@@ -16,7 +16,7 @@
     "problem": "TBD — awaiting product brief (OQ-product.1)."
   },
   "requirements": {
-    "intro": "Foundation requirements are implemented. Domain requirements will be added once the product brief is approved."
+    "intro": "Foundation shell and API skeleton are scaffolded. Domain requirements will be added once the product brief is approved."
   },
   "stories": {
     "intro": "Initial shell stories; domain stories pending product brief.",
@@ -42,8 +42,9 @@
   "scope": {
     "intro": "Draft v1 MVP scope.",
     "in_scope": [
-      "Bilingual Next.js 16 app shell (fa default RTL, en LTR).",
+      "Bilingual Next.js 16 app shell in apps/web (fa default RTL, en LTR).",
       "DTCG brand token theming with SSR injection and light/dark switching.",
+      "NestJS 12 API skeleton in apps/api (/api, /api/health) and shared contracts in packages/shared.",
       "Live dev server hosted on https://buildup.demo.manova.space via Caddy."
     ],
     "out_of_scope": [
@@ -52,12 +53,14 @@
     ]
   },
   "technical_requirements": {
-    "intro": "Aligned with Manova engineering conventions.",
+    "intro": "Bun workspace monorepo aligned with Manova frontend conventions (ADR-001, ADR-002).",
     "items": [
-      "Next.js 16.4.6 (App Router, standalone), React 19.3.1, TypeScript.",
-      "Bun 1.4.5 package manager with committed bun.lock.",
-      "Biome lint/format and tsc --noEmit quality gates.",
-      "Dev port 10075 (proposed slot in manova ADR-058 block), bound to 172.18.0.1 for Caddy."
+      "Workspaces: apps/web (@buildup/web), apps/api (@buildup/api), packages/shared (@buildup/shared).",
+      "Web: Next.js 16.4.6 (App Router, standalone), React 19.3.1, TypeScript, next-intl.",
+      "API: NestJS 12 (type: module) with /api prefix, CORS_ORIGINS, bound to 127.0.0.1:10076.",
+      "Bun 1.4.5 package manager with single root bun.lock.",
+      "Biome lint/format, tsc typecheck across workspaces, and bun scripts/check-docs.mjs.",
+      "Dev ports: 10075 (web, 172.18.0.1 for Caddy) and 10076 (api, 127.0.0.1)."
     ]
   },
   "dependencies": {
@@ -66,7 +69,8 @@
       "@manovaspace/ui (^1.26.0)",
       "@manovaspace/tokens (^2.2.0)",
       "next-intl (^4.17.5)",
-      "Caddy TLS edge on Manova VPS (buildup.demo.manova.space)"
+      "@nestjs/common, @nestjs/core, @nestjs/platform-express (^12.0.0)",
+      "Caddy TLS edge on Manova dev VPS (buildup.demo.manova.space)"
     ]
   },
   "timeline": {
@@ -82,7 +86,17 @@
     {
       "id": "shell",
       "name": "App Shell",
-      "description": "Core layout, bilingual routing (fa/en), theme switching, and error boundaries."
+      "description": "Core web layout, bilingual routing (fa/en), theme switching, and error boundaries."
+    },
+    {
+      "id": "api",
+      "name": "API Core",
+      "description": "NestJS 12 backend skeleton, global /api prefix, CORS, and health endpoint."
+    },
+    {
+      "id": "shared",
+      "name": "Shared Contracts",
+      "description": "Workspace package holding shared constants and TypeScript response contracts."
     }
   ],
   "features": [
@@ -111,15 +125,26 @@
           "spec": "docs/flows/shell/locale-and-theme.md"
         }
       ]
+    },
+    {
+      "id": "F-buildup.api.001",
+      "module_id": "api",
+      "title": "NestJS API skeleton & health endpoint",
+      "description": "Serve service info at GET /api and health status at GET /api/health using shared types from @buildup/shared.",
+      "priority": "P0",
+      "user_flows": []
     }
   ],
   "risks": [
-    "Public dev URL exposes development builds without SSO; mitigated with X-Robots-Tag: noindex, nofollow.",
-    "Missing product brief delays domain architecture decisions (OQ-product.1)."
+    "Public dev URL exposes development builds without SSO and receives automated probes; mitigated with X-Robots-Tag: noindex, nofollow.",
+    "Missing product brief delays domain architecture decisions (OQ-product.1).",
+    "NestJS API departs from Manova default Go backend standard (ADR-072); revisit in OQ-arch.1 if Orbit gRPC integration is needed."
   ],
   "open_questions": [
     "OQ-product.1: Product brief, personas, and core MVP modules.",
-    "OQ-arch.1: Backend/API and authentication requirements.",
-    "OQ-brand.1: Primary brand color, logo, and Persian/English copy."
+    "OQ-arch.1: Persistence/database, OpenAPI contract, and Go vs NestJS alignment.",
+    "OQ-auth.1: Authentication and tenancy requirements.",
+    "OQ-brand.1: Primary brand color, logo, and Persian/English copy.",
+    "OQ-infra.1: License (MIT vs proprietary), CODEOWNERS, and permanent port/Caddy registration."
   ]
 }

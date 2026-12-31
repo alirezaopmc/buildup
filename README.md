@@ -1,45 +1,62 @@
 # Buildup
 
-Web application built with Next.js 16, React 19, `next-intl` (`fa` default RTL, `en` LTR), Tailwind CSS v4, `@manovaspace/tokens`, and `@manovaspace/ui`, following Manova engineering and documentation conventions.
+Bun workspace monorepo containing the bilingual Next.js 16 web app (`fa` default RTL, `en` LTR), NestJS 12 API, and shared TypeScript contracts, following Manova engineering and documentation conventions.
 
 > Status: **Scaffolded — awaiting product brief** (see [open questions](docs/product/open-questions.md)).
+
+## Workspace layout
+
+| Path | Package | Purpose |
+| --- | --- | --- |
+| `apps/web` | `@buildup/web` | Next.js 16 App Router frontend (`fa` RTL default, `en` LTR, port `10075`) |
+| `apps/api` | `@buildup/api` | NestJS 12 backend API (port `10076`, prefix `/api`, `GET /api`, `GET /api/health`) |
+| `packages/shared` | `@buildup/shared` | Shared constants and TypeScript response contracts |
+| `docs/` | — | Product specs, PRD, user flows, UI rules, ADRs, dev Caddy config |
+| `scripts/` | — | Docs validator (`check-docs.mjs`) |
 
 ## Quick start
 
 ```bash
 bun install
-bun run dev          # binds 172.18.0.1:10075 (served at https://buildup.demo.manova.space)
-bun run dev:local    # binds 127.0.0.1:10075 (local loopback only)
+bun run dev              # builds @buildup/shared, starts @buildup/web (172.18.0.1:10075) + @buildup/api (127.0.0.1:10076)
+bun run dev:web:local    # web loopback only (127.0.0.1:10075)
+bun run dev:api          # API only (127.0.0.1:10076/api)
 ```
 
 ## Scripts
 
 | Command | Purpose |
 | --- | --- |
-| `bun run dev` | Start dev server for `https://buildup.demo.manova.space` (`172.18.0.1:10075`) |
-| `bun run dev:local` | Start dev server on loopback (`127.0.0.1:10075`) |
+| `bun run dev` | Build shared package and start web (`10075`) + API (`10076`) |
+| `bun run dev:web` | Build shared package and start web for `https://buildup.demo.manova.space` (`172.18.0.1:10075`) |
+| `bun run dev:web:local` | Build shared package and start web on loopback (`127.0.0.1:10075`) |
+| `bun run dev:api` | Build shared package and start NestJS API (`127.0.0.1:10076`) |
 | `bun run lint` | Run Biome check (lint + format + import sorting) |
 | `bun run format` | Auto-format with Biome |
-| `bun run typecheck` | Run `tsc --noEmit` |
-| `bun run build` | Production standalone build (`next build`) |
-| `bun run start` | Serve production build on `127.0.0.1:10075` |
+| `bun run typecheck` | Build shared and typecheck `shared`, `api`, and `web` |
+| `bun run build` | Build `shared`, `api`, and `web` |
+| `bun scripts/check-docs.mjs` | Validate `docs/product/prd.json` and relative Markdown links |
 
 ## Documentation
 
-- Product overview: [PRODUCT.md](PRODUCT.md)
+- **How docs & specs are managed:** [docs/README.md](docs/README.md)
+- Contributing & PR workflow: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
+- Product overview & ID scheme: [PRODUCT.md](PRODUCT.md)
 - PRD (narrative & JSON): [docs/product/prd.md](docs/product/prd.md) · [docs/product/prd.json](docs/product/prd.json)
 - User flows: [docs/flows/README.md](docs/flows/README.md)
 - Milestones: [docs/product/milestones.md](docs/product/milestones.md)
 - Information architecture & states: [docs/product/information-architecture.md](docs/product/information-architecture.md) · [docs/product/state-machines.md](docs/product/state-machines.md)
 - Open questions & decisions: [docs/product/open-questions.md](docs/product/open-questions.md) · [docs/product/decisions.md](docs/product/decisions.md)
 - UI rules & owner decisions: [docs/ui/rules.md](docs/ui/rules.md) · [docs/ui/decisions.md](docs/ui/decisions.md)
+- Architecture decisions (ADRs): [docs/decisions/README.md](docs/decisions/README.md)
 - Dev domain Caddy config: [docs/infra/buildup.caddy](docs/infra/buildup.caddy)
-- Repository ADR: [docs/decisions/001-bootstrap-stack-and-conventions.md](docs/decisions/001-bootstrap-stack-and-conventions.md)
 - Agent guide: [AGENTS.md](AGENTS.md)
 
 ## Hosting during development
 
-- Public dev URL: `https://buildup.demo.manova.space` (no IP/SSO gate while developing).
+- Public dev web URL: `https://buildup.demo.manova.space` (no IP/SSO gate while developing).
 - Wildcard DNS `*.demo.manova.space` resolves to the Manova dev VPS.
 - Live Caddy route proxies HTTPS to `host.docker.internal:10075` (`172.18.0.1:10075`).
+- The NestJS API stays bound to loopback (`127.0.0.1:10076`) during local development.
 - See [docs/infra/buildup.caddy](docs/infra/buildup.caddy) for the Caddy block and permanent PR follow-ups (`ports.yaml` + `manova-infra`).

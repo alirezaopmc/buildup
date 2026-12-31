@@ -9,7 +9,7 @@ version: v0.1.0
 # Buildup — Product Requirements Document (v1 MVP)
 
 > [!IMPORTANT]
-> **Draft scaffold.** Replace every `_TBD_` placeholder once the product brief is confirmed (`OQ-product.1` in [open-questions.md](open-questions.md)). Do not build feature UI until its PRD section and flow spec under `docs/flows/` are approved.
+> **Draft scaffold.** Replace every `_TBD_` placeholder once the product brief is confirmed (`OQ-product.1` in [open-questions.md](open-questions.md)). Do not build feature UI until its PRD section and flow spec under `docs/flows/` are approved. Keep this file and [prd.json](prd.json) in sync ([docs/README.md](../README.md)).
 
 ## 1. Summary
 
@@ -29,7 +29,8 @@ _TBD — concisely state the product vision, primary user value, and why this pr
 
 ### In scope (v1 MVP)
 
-- Foundation shell: bilingual Next.js 16 app (`fa` default RTL, `en` LTR), light/dark theme toggle, Manova design system (`@manovaspace/ui`, `@manovaspace/tokens`). (`F-buildup.shell.001`, `F-buildup.shell.002`)
+- Foundation web shell (`apps/web`): bilingual Next.js 16 app (`fa` default RTL, `en` LTR), light/dark theme toggle, Manova design system (`@manovaspace/ui`, `@manovaspace/tokens`). (`F-buildup.shell.001`, `F-buildup.shell.002`)
+- Foundation API (`apps/api`) & shared contracts (`packages/shared`): NestJS 12 backend with `/api` prefix, info and health endpoints, and shared TypeScript types. (`F-buildup.api.001`)
 - _TBD — core capability #1_
 - _TBD — core capability #2_
 
@@ -47,6 +48,7 @@ Each feature uses a stable ID (`F-buildup.<module>.<number>`) linked across flow
 | --- | --- | --- | --- | --- | --- |
 | `shell` | `F-buildup.shell.001` | Bilingual app shell & landing | P0 | Scaffolded | [UF-F-buildup.shell.001](../flows/shell/landing.md) |
 | `shell` | `F-buildup.shell.002` | Locale (`fa`/`en`) & theme switching | P0 | Scaffolded | [UF-F-buildup.shell.002](../flows/shell/locale-and-theme.md) |
+| `api` | `F-buildup.api.001` | NestJS API skeleton & health endpoint | P0 | Scaffolded | [IA](information-architecture.md) · [ADR-002](../decisions/002-monorepo-web-api-shared.md) |
 | _TBD_ | `F-buildup.<module>.001` | _TBD — core feature_ | P0 | Pending brief | [template](features/_template.md) |
 
 ## 5. User stories
@@ -67,19 +69,24 @@ Each feature uses a stable ID (`F-buildup.<module>.<number>`) linked across flow
 
 ## 7. Technical requirements
 
-- Framework: Next.js `16.4.6` (App Router, standalone output), React `19.3.1`, TypeScript.
+- Monorepo: Bun workspaces (`apps/web`, `apps/api`, `packages/shared`) with single root `bun.lock` ([ADR-002](../decisions/002-monorepo-web-api-shared.md)).
+- Web (`apps/web`, `@buildup/web`): Next.js `16.4.6` (App Router, standalone output), React `19.3.1`, TypeScript, `next-intl`.
+- API (`apps/api`, `@buildup/api`): NestJS `12` (`type: "module"`), Express, global prefix `/api`, `CORS_ORIGINS`, bound to `127.0.0.1:10076`.
+- Shared (`packages/shared`, `@buildup/shared`): shared constants and TypeScript response contracts compiled via `tsc`.
 - Package manager: Bun `1.4.5` (`bun.lock` committed; no npm/pnpm/yarn lockfiles).
-- Quality gates: Biome (`bun run lint`), TypeScript (`bun run typecheck`), production build (`bun run build`).
+- Quality gates: Biome (`bun run lint`), TypeScript (`bun run typecheck`), workspace builds (`bun run build`), docs check (`bun scripts/check-docs.mjs`).
 - Hosting (development): `https://buildup.demo.manova.space` proxied by Caddy to `172.18.0.1:10075` (ADR-058).
-- Theme tokens: DTCG `public/brand.tokens.json` with SSR injection via `OrbitTokensHead`.
-- API / backend integration: _TBD (`OQ-arch.1`)_.
+- Theme tokens: DTCG `apps/web/public/brand.tokens.json` with SSR injection via `OrbitTokensHead`.
+- Database & auth integration: _TBD (`OQ-arch.1`, `OQ-auth.1`)_.
 
 ## 8. Dependencies
 
 - `@manovaspace/ui` (`^1.26.0`) and `@manovaspace/tokens` (`^2.2.0`)
 - `next-intl` (`^4.17.5`)
-- Manova VPS Caddy edge (`orbit-infra` / `manova-infra`) for `buildup.demo.manova.space`
-- _TBD — external services, auth (`orbit-auth`?), or APIs (`OQ-arch.1`, `OQ-auth.1`)_
+- `@nestjs/common`, `@nestjs/core`, `@nestjs/platform-express` (`^12.0.0`)
+- `@buildup/shared` (`workspace:*`)
+- Caddy TLS edge on Manova dev VPS for `buildup.demo.manova.space`
+- _TBD — database, external services, or auth (`OQ-arch.1`, `OQ-auth.1`)_
 
 ## 9. Timeline / Milestones
 
@@ -89,8 +96,9 @@ See [milestones.md](milestones.md) for delivery phases. (No task checkboxes in M
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| Public dev URL (`buildup.demo.manova.space`) has no auth gate | Unintended external indexing or access during development | Add `X-Robots-Tag: noindex, nofollow` in Caddy (`docs/infra/buildup.caddy`) and switch to `dev_ip` / Keycloak if sensitive data appears |
+| Public dev URL (`buildup.demo.manova.space`) has no auth gate | Unintended external access and automated bot probes during development | Keep `X-Robots-Tag: noindex, nofollow` in Caddy (`docs/infra/buildup.caddy`); enable `dev_ip` / auth gating before exposing real data |
 | Scope built before product brief approval | Rework | Gate feature implementation on approved PRD + flow spec (`docs/flows/`) |
+| NestJS API (`apps/api`) departs from Manova default Go backend (ADR-072) | Integration overhead if Orbit gRPC services are required later | Revisit in `OQ-arch.1` before adding domain persistence |
 
 ## 11. Open questions
 
@@ -98,8 +106,10 @@ Tracked in [open-questions.md](open-questions.md).
 
 ## Related
 
+- Docs & spec management: [../README.md](../README.md)
 - Printable/machine JSON: [prd.json](prd.json)
 - Feature specs: [features/README.md](features/README.md)
 - User flows: [../flows/README.md](../flows/README.md)
 - Decisions: [decisions.md](decisions.md)
+- ADRs: [../decisions/README.md](../decisions/README.md)
 - QA traceability: [qa-traceability.md](qa-traceability.md)

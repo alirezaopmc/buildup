@@ -12,7 +12,7 @@ Move answered questions to [decisions.md](decisions.md) (or [../ui/decisions.md]
 | ID | Status | Question | Impacted docs |
 | --- | --- | --- | --- |
 | `OQ-product.1` | Open | What is Buildup's product brief — problem statement, target personas, core v1 modules, and out-of-scope items? | `PRODUCT.md`, `docs/product/prd.md`, `docs/product/prd.json`, `docs/flows/` |
-| `OQ-arch.1` | Open | Does Buildup need a backend API (Go + `orbit-api-gateway` + `@manovaspace/orbit-data`), a database, or is it frontend-only for v1? | `docs/product/prd.md`, `package.json`, `next.config.ts` |
+| `OQ-arch.1` | Open | `apps/api` (NestJS 12) is scaffolded; what persistence/database, OpenAPI contract, and deployment target are required, and should it stay NestJS or align with Manova's default Go backend (ADR-072)? | `docs/product/prd.md`, `docs/decisions/002-monorepo-web-api-shared.md` |
 | `OQ-auth.1` | Open | Does Buildup require user authentication (`orbit-auth` / SSO), tenant subdomains (ADR-060), or public access? | `docs/product/prd.md`, `docs/product/information-architecture.md` |
-| `OQ-brand.1` | Open | What are Buildup's brand seed color (`public/brand.tokens.json`), favicon/logo assets, and final Persian/English copy? | `public/brand.tokens.json`, `messages/{fa,en}.json` |
-| `OQ-infra.1` | Open | Should `buildup` be registered as its own GitHub repository (`manovaspace/buildup`), moved into `/home/dev/Dev/Manova/clients/manova/buildup`, and formally added to `handbook/agents/workspace/ports.yaml` (`10075`) and `clients/manova/manova-infra/caddy/`? | `docs/infra/buildup.caddy`, `AGENTS.md` |
+| `OQ-brand.1` | Open | What are Buildup's brand seed color (`apps/web/public/brand.tokens.json`), favicon/logo assets, and final Persian/English copy? | `apps/web/public/brand.tokens.json`, `apps/web/messages/{fa,en}.json` |
+| `OQ-infra.1` | Open | For the public repo `alirezaopmc/buildup`, should `LICENSE` switch to MIT, `CODEOWNERS` / CI workflow be updated for the personal account, and ports `10075`/`10076` + `buildup.caddy` be registered permanently? | `LICENSE`, `CODEOWNERS`, `.github/workflows/ci.yml`, `docs/infra/buildup.caddy` |
