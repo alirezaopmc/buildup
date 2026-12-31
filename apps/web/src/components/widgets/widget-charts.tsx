@@ -144,7 +144,7 @@ function shortenAxisLabel(raw: unknown): string {
     .replace(/^تامین‌کننده\s+/u, "")
     .replace(/^شرکت\s+/u, "")
     .trim();
-  return text.length > 10 ? `${text.slice(0, 9)}…` : text;
+  return text.length > 18 ? `${text.slice(0, 17)}…` : text;
 }
 
 export function BarChartView({
@@ -198,7 +198,7 @@ export function BarChartView({
             />
             <YAxis
               orientation={isFa ? "right" : "left"}
-              width={54}
+              width={64}
               tickLine={false}
               axisLine={false}
               tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
@@ -272,15 +272,15 @@ export function LineChartView({
                 tickLine={false}
                 axisLine={false}
                 tickMargin={8}
-                minTickGap={16}
-                tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
+                minTickGap={8}
+                tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
               />
               <YAxis
                 orientation={isFa ? "right" : "left"}
-                width={64}
+                width={68}
                 tickLine={false}
                 axisLine={false}
-                tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
+                tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
                 tickFormatter={(value) =>
                   formatCompactMetric(Number(value), spec.unit, locale)
                 }
@@ -318,15 +318,15 @@ export function LineChartView({
                 tickLine={false}
                 axisLine={false}
                 tickMargin={8}
-                minTickGap={16}
-                tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
+                minTickGap={8}
+                tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
               />
               <YAxis
                 orientation={isFa ? "right" : "left"}
-                width={64}
+                width={68}
                 tickLine={false}
                 axisLine={false}
-                tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
+                tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
                 tickFormatter={(value) =>
                   formatCompactMetric(Number(value), spec.unit, locale)
                 }
@@ -421,7 +421,7 @@ export function DonutChartView({
         </div>
       </div>
 
-      <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+      <ul className="grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">
         {slices.map((slice, idx) => {
           const share = total > 0 ? (slice.value / total) * 100 : 0;
           const color =
