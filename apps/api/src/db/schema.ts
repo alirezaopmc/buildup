@@ -530,10 +530,18 @@ export const mcpCredentials = pgTable("mcp_credentials", {
   userId: uuid("user_id")
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
+  authType: varchar("auth_type", { length: 16 }).notNull().default("token"),
   authHeaderName: varchar("auth_header_name", { length: 100 })
     .notNull()
     .default("Authorization"),
   encryptedToken: text("encrypted_token").notNull(),
+  encryptedRefreshToken: text("encrypted_refresh_token"),
+  tokenExpiresAt: timestamp("token_expires_at", { withTimezone: true }),
+  oauthTokenEndpoint: text("oauth_token_endpoint"),
+  oauthRevocationEndpoint: text("oauth_revocation_endpoint"),
+  oauthResource: text("oauth_resource"),
+  oauthClientId: text("oauth_client_id"),
+  oauthScopes: jsonb("oauth_scopes").$type<string[]>(),
   tokenHint: varchar("token_hint", { length: 32 }).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
@@ -542,6 +550,38 @@ export const mcpCredentials = pgTable("mcp_credentials", {
     .notNull()
     .defaultNow(),
 });
+
+export const mcpOAuthStates = pgTable(
+  "mcp_oauth_states",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    state: varchar("state", { length: 128 }).notNull().unique(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => mcpServers.id, { onDelete: "cascade" }),
+    locale: varchar("locale", { length: 8 }).notNull().default("fa"),
+    codeVerifierEncrypted: text("code_verifier_encrypted").notNull(),
+    authorizationServer: text("authorization_server").notNull(),
+    tokenEndpoint: text("token_endpoint").notNull(),
+    revocationEndpoint: text("revocation_endpoint"),
+    resource: text("resource").notNull(),
+    clientId: text("client_id").notNull(),
+    redirectUri: text("redirect_uri").notNull(),
+    scopes: jsonb("scopes").$type<string[]>().notNull().default([]),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("mcp_oauth_states_user_server_idx").on(table.userId, table.serverId),
+    index("mcp_oauth_states_expires_idx").on(table.expiresAt),
+  ],
+);
 
 export const toolPermissions = pgTable(
   "tool_permissions",

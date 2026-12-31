@@ -13,6 +13,9 @@ export const McpConnectionStatusSchema = z.enum([
 ]);
 export type McpConnectionStatus = z.infer<typeof McpConnectionStatusSchema>;
 
+export const McpAuthTypeSchema = z.enum(["token", "oauth"]);
+export type McpAuthType = z.infer<typeof McpAuthTypeSchema>;
+
 export const McpDiscoveredToolSchema = z.object({
   name: z.string().min(1).max(128),
   description: z.string().max(1000).default(""),
@@ -67,8 +70,11 @@ export const McpConnectionSchema = z.object({
   serverName: z.string().min(1).optional(),
   userId: z.string().uuid(),
   status: McpConnectionStatusSchema,
+  authType: McpAuthTypeSchema.optional(),
   hasCredential: z.boolean(),
   tokenHint: z.string().nullable(),
+  tokenExpiresAt: z.string().nullable().optional(),
+  oauthScopes: z.array(z.string()).nullable().optional(),
   discoveredTools: z.array(McpDiscoveredToolSchema),
   lastHealthCheckAt: z.string().nullable(),
   lastError: z.string().nullable(),
@@ -83,6 +89,32 @@ export const ConnectMcpServerRequestSchema = z.object({
 });
 export type ConnectMcpServerRequest = z.infer<
   typeof ConnectMcpServerRequestSchema
+>;
+
+export const StartMcpOAuthRequestSchema = z.object({
+  locale: z.enum(["fa", "en"]).optional().default("fa"),
+  scopes: z.array(z.string().trim().min(1).max(64)).max(20).optional(),
+});
+export type StartMcpOAuthRequest = z.infer<typeof StartMcpOAuthRequestSchema>;
+
+export const StartMcpOAuthResponseSchema = z.object({
+  authorizationUrl: z.string().url(),
+  expiresAt: z.string().min(1),
+  scopes: z.array(z.string()),
+});
+export type StartMcpOAuthResponse = z.infer<typeof StartMcpOAuthResponseSchema>;
+
+export const McpOAuthClientMetadataSchema = z.object({
+  client_id: z.string().url(),
+  client_name: z.string().min(1),
+  client_uri: z.string().url(),
+  redirect_uris: z.array(z.string().url()).min(1),
+  grant_types: z.array(z.string()).min(1),
+  response_types: z.array(z.string()).min(1),
+  token_endpoint_auth_method: z.literal("none"),
+});
+export type McpOAuthClientMetadata = z.infer<
+  typeof McpOAuthClientMetadataSchema
 >;
 
 export const InvokeMcpToolRequestSchema = z.object({

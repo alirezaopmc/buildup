@@ -146,6 +146,10 @@ export class AppConfigService {
     return this.config.allowPrivateMcpUrls;
   }
 
+  get publicAppUrl(): string {
+    return this.config.publicAppUrl;
+  }
+
   get maintenanceIntervalMs(): number {
     return this.config.maintenanceIntervalMs;
   }

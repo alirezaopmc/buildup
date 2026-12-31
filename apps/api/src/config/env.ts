@@ -82,6 +82,7 @@ const EnvSchema = z.object({
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(500),
   OUTBOX_DISABLED: z.string().optional(),
   ALLOW_PRIVATE_MCP_URLS: z.string().optional(),
+  PUBLIC_APP_URL: z.string().optional(),
   MAINTENANCE_INTERVAL_MS: z.coerce.number().int().positive().default(60_000),
   MAINTENANCE_DISABLED: z.string().optional(),
   DEMO_MANAGER_USERNAME: z.string().optional(),
@@ -126,6 +127,7 @@ export interface AppConfig {
   outboxPollIntervalMs: number;
   outboxDisabled: boolean;
   allowPrivateMcpUrls: boolean;
+  publicAppUrl: string;
   maintenanceIntervalMs: number;
   maintenanceDisabled: boolean;
   demoManagerUsername?: string;
@@ -212,6 +214,12 @@ export function loadEnv(): AppConfig {
         ? false
         : Boolean(s3Endpoint);
 
+  const rawPublicAppUrl =
+    data.PUBLIC_APP_URL?.trim() ||
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    "https://buildup.demo.manova.space";
+  const publicAppUrl = rawPublicAppUrl.replace(/\/+$/, "");
+
   cachedConfig = {
     databaseUrl: data.DATABASE_URL,
     jwtSecret: data.JWT_SECRET,
@@ -253,6 +261,7 @@ export function loadEnv(): AppConfig {
     outboxPollIntervalMs: data.OUTBOX_POLL_INTERVAL_MS,
     outboxDisabled: data.OUTBOX_DISABLED === "true",
     allowPrivateMcpUrls: data.ALLOW_PRIVATE_MCP_URLS === "true",
+    publicAppUrl,
     maintenanceIntervalMs: data.MAINTENANCE_INTERVAL_MS,
     maintenanceDisabled: data.MAINTENANCE_DISABLED === "true",
     demoManagerUsername: data.DEMO_MANAGER_USERNAME,

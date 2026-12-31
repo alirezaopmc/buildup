@@ -7,8 +7,14 @@ import {
   InvokeMcpToolRequestSchema,
   type McpConnection,
   McpConnectionSchema,
+  type McpOAuthClientMetadata,
+  McpOAuthClientMetadataSchema,
   type McpServer,
   McpServerSchema,
+  type StartMcpOAuthRequest,
+  StartMcpOAuthRequestSchema,
+  type StartMcpOAuthResponse,
+  StartMcpOAuthResponseSchema,
   type ToolPermission,
   ToolPermissionSchema,
   type UpsertToolPermissionRequest,
@@ -26,6 +32,8 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
+  Res,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -41,10 +49,12 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
+import type { Response } from "express";
 import { z } from "zod";
 
 import type { AuthenticatedUser } from "../auth/auth.types.js";
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
+import { Public } from "../auth/decorators/public.decorator.js";
 import { RateLimitGuard } from "../common/guards/rate-limit.guard.js";
 import { ZodValidationPipe } from "../common/pipes/zod-validation.pipe.js";
 import { zodToOpenApiSchema } from "../docs/openapi.js";
@@ -112,6 +122,61 @@ export class McpController {
     @Param("id", new ParseUUIDPipe({ version: "4" })) id: string,
   ): Promise<{ deleted: true; id: string }> {
     return this.mcpService.deleteServer(user, id);
+  }
+
+  @Public()
+  @Get("mcp/oauth/client-metadata")
+  @Header("Cache-Control", "public, max-age=300")
+  @ApiOperation({
+    summary:
+      "Serve Buildup's OAuth 2.1 Client ID Metadata Document for MCP servers",
+  })
+  @ApiOkResponse({ schema: zodToOpenApiSchema(McpOAuthClientMetadataSchema) })
+  getOAuthClientMetadata(): McpOAuthClientMetadata {
+    return this.mcpService.getClientMetadata();
+  }
+
+  @Public()
+  @Get("mcp/oauth/callback")
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary: "Handle OAuth 2.1 authorization code callback for MCP servers",
+  })
+  async oauthCallback(
+    @Res() res: Response,
+    @Query("code") code?: string,
+    @Query("state") state?: string,
+    @Query("error") error?: string,
+    @Query("error_description") errorDescription?: string,
+  ): Promise<void> {
+    const redirectUrl = await this.mcpService.handleOAuthCallback({
+      code,
+      state,
+      error,
+      errorDescription,
+    });
+    res.redirect(HttpStatus.FOUND, redirectUrl);
+  }
+
+  @Post("mcp/servers/:id/oauth/start")
+  @HttpCode(HttpStatus.OK)
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary:
+      "Start an OAuth 2.1 + PKCE sign-in flow for an MCP server via RFC 9728 discovery",
+  })
+  @ApiParam({ name: "id", format: "uuid" })
+  @ApiBody({ schema: zodToOpenApiSchema(StartMcpOAuthRequestSchema) })
+  @ApiOkResponse({ schema: zodToOpenApiSchema(StartMcpOAuthResponseSchema) })
+  @ApiNotFoundResponse({ description: "MCP server not found" })
+  @ApiUnauthorizedResponse({ description: "Authentication required" })
+  startOAuth(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("id", new ParseUUIDPipe({ version: "4" })) id: string,
+    @Body(new ZodValidationPipe(StartMcpOAuthRequestSchema))
+    body: StartMcpOAuthRequest,
+  ): Promise<StartMcpOAuthResponse> {
+    return this.mcpService.startOAuth(user, id, body);
   }
 
   @Post("mcp/servers/:id/connect")
