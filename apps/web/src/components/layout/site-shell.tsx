@@ -95,7 +95,7 @@ export function SiteShell({
             id="site-nav-sheet"
             side="start"
             closeLabel={tCommon("close")}
-            className="flex w-72 max-w-[85vw] flex-col gap-0 p-0"
+            className="flex w-full max-w-none flex-col gap-0 p-0 sm:max-w-none lg:w-80 lg:max-w-sm"
           >
             <SheetHeader className="border-b border-border/70 px-4 py-3.5">
               <SheetTitle className="flex items-center gap-2">

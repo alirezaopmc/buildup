@@ -6,7 +6,6 @@ import {
   AlertDescription,
   AlertTitle,
   Button,
-  DialogFooter,
   Field,
   FieldMessage,
   Input,
@@ -328,9 +327,13 @@ export function LlmSettingsForm({
   ) : loadError ? (
     <div className="flex flex-col gap-3 py-2">
       <Alert variant="destructive">
-        <AlertTriangleIcon className="size-4" aria-hidden />
-        <AlertTitle>{t("loadErrorTitle")}</AlertTitle>
-        <AlertDescription>{loadError}</AlertDescription>
+        <div className="flex items-start gap-2.5">
+          <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <AlertTitle>{t("loadErrorTitle")}</AlertTitle>
+            <AlertDescription>{loadError}</AlertDescription>
+          </div>
+        </div>
       </Alert>
       <div className="flex justify-end">
         <Button
@@ -351,23 +354,38 @@ export function LlmSettingsForm({
     >
       {settings && !settings.configured ? (
         <Alert variant="default">
-          <InformationCircleIcon className="size-4" aria-hidden />
-          <AlertDescription>{t("notConfiguredNotice")}</AlertDescription>
+          <div className="flex items-start gap-2.5">
+            <InformationCircleIcon
+              className="mt-0.5 size-4 shrink-0"
+              aria-hidden
+            />
+            <AlertDescription className="min-w-0 flex-1">
+              {t("notConfiguredNotice")}
+            </AlertDescription>
+          </div>
         </Alert>
       ) : null}
 
       {saveSuccess ? (
         <Alert variant="success">
-          <CheckIcon className="size-4" aria-hidden />
-          <AlertDescription>{t("saveSuccess")}</AlertDescription>
+          <div className="flex items-start gap-2.5">
+            <CheckIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <AlertDescription className="min-w-0 flex-1">
+              {t("saveSuccess")}
+            </AlertDescription>
+          </div>
         </Alert>
       ) : null}
 
       {actionError ? (
         <Alert variant="destructive">
-          <AlertTriangleIcon className="size-4" aria-hidden />
-          <AlertTitle>{actionError.title}</AlertTitle>
-          <AlertDescription>{actionError.message}</AlertDescription>
+          <div className="flex items-start gap-2.5">
+            <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <AlertTitle>{actionError.title}</AlertTitle>
+              <AlertDescription>{actionError.message}</AlertDescription>
+            </div>
+          </div>
         </Alert>
       ) : null}
 
@@ -466,37 +484,62 @@ export function LlmSettingsForm({
 
         {discoverFeedback?.kind === "auth-error" ? (
           <Alert variant="destructive">
-            <AlertTriangleIcon className="size-4" aria-hidden />
-            <AlertTitle>{t("authInvalidTitle")}</AlertTitle>
-            <AlertDescription>{discoverFeedback.message}</AlertDescription>
+            <div className="flex items-start gap-2.5">
+              <AlertTriangleIcon
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden
+              />
+              <div className="min-w-0 flex-1">
+                <AlertTitle>{t("authInvalidTitle")}</AlertTitle>
+                <AlertDescription>{discoverFeedback.message}</AlertDescription>
+              </div>
+            </div>
           </Alert>
         ) : null}
 
         {discoverFeedback?.kind === "error" ? (
           <Alert variant="destructive">
-            <AlertTriangleIcon className="size-4" aria-hidden />
-            <AlertTitle>{t("discoverErrorTitle")}</AlertTitle>
-            <AlertDescription>{discoverFeedback.message}</AlertDescription>
+            <div className="flex items-start gap-2.5">
+              <AlertTriangleIcon
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden
+              />
+              <div className="min-w-0 flex-1">
+                <AlertTitle>{t("discoverErrorTitle")}</AlertTitle>
+                <AlertDescription>{discoverFeedback.message}</AlertDescription>
+              </div>
+            </div>
           </Alert>
         ) : null}
 
         {discoverFeedback?.kind === "manual-required" ? (
           <Alert variant="default">
-            <InformationCircleIcon className="size-4" aria-hidden />
-            <AlertTitle>{t("manualModelRequiredTitle")}</AlertTitle>
-            <AlertDescription>{discoverFeedback.message}</AlertDescription>
+            <div className="flex items-start gap-2.5">
+              <InformationCircleIcon
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden
+              />
+              <div className="min-w-0 flex-1">
+                <AlertTitle>{t("manualModelRequiredTitle")}</AlertTitle>
+                <AlertDescription>{discoverFeedback.message}</AlertDescription>
+              </div>
+            </div>
           </Alert>
         ) : null}
 
         {discoverFeedback?.kind === "success" ? (
           <Alert variant="success">
-            <CheckIcon className="size-4" aria-hidden />
-            <AlertTitle>{t("modelsFoundTitle")}</AlertTitle>
-            <AlertDescription>
-              {t("modelsFoundDescription", {
-                count: discoverFeedback.count,
-              })}
-            </AlertDescription>
+            <div className="flex items-start gap-2.5">
+              <CheckIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <AlertTitle>{t("modelsFoundTitle")}</AlertTitle>
+                <AlertDescription>
+                  {t("modelsFoundDescription", {
+                    count: discoverFeedback.count,
+                  })}
+                </AlertDescription>
+              </div>
+            </div>
           </Alert>
         ) : null}
       </div>
@@ -626,25 +669,27 @@ export function LlmSettingsForm({
 
   if (isDialog) {
     return (
-      <>
-        <div className="max-h-[70dvh] overflow-y-auto px-0.5 py-1">{body}</div>
-        <DialogFooter className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div>{removeButton}</div>
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
-            {onClose ? (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={saving || removing}
-                onClick={onClose}
-              >
-                {t("close")}
-              </Button>
-            ) : null}
-            {saveButton}
+      <div className="flex flex-col gap-5">
+        {body}
+        {!loading && !loadError ? (
+          <div className="flex flex-col-reverse gap-2 border-t border-border/70 pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>{removeButton}</div>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+              {onClose ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={saving || removing}
+                  onClick={onClose}
+                >
+                  {t("close")}
+                </Button>
+              ) : null}
+              {saveButton}
+            </div>
           </div>
-        </DialogFooter>
-      </>
+        ) : null}
+      </div>
     );
   }
 
@@ -652,7 +697,7 @@ export function LlmSettingsForm({
     <div className="flex flex-col gap-5">
       {body}
       {!loading && !loadError ? (
-        <div className="flex flex-col-reverse gap-2 border-t border-border/60 pt-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col-reverse gap-2 border-t border-border/70 pt-4 sm:flex-row sm:items-center sm:justify-between">
           <div>{removeButton}</div>
           <div>{saveButton}</div>
         </div>

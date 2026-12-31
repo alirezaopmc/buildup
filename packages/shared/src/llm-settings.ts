@@ -37,6 +37,7 @@ export type SaveUserLlmSettingsRequest = z.infer<
 
 export const UserLlmSettingsSchema = z.object({
   configured: z.boolean(),
+  serverFallbackConfigured: z.boolean().optional(),
   baseUrl: z.string().nullable(),
   model: z.string().nullable(),
   hasApiKey: z.boolean(),

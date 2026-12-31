@@ -244,7 +244,7 @@ function BarListContent({
 
 function getTableStatusBadgeVariant(
   label: string,
-): "success" | "warning" | "danger" | "secondary" | "neutral" {
+): "success" | "warning" | "danger" | "neutral" | "outline" {
   const normalized = label
     .trim()
     .toLowerCase()
@@ -287,7 +287,7 @@ function getTableStatusBadgeVariant(
     normalized.includes("verified") ||
     normalized.includes("approved")
   ) {
-    return "secondary";
+    return "outline";
   }
   return "neutral";
 }

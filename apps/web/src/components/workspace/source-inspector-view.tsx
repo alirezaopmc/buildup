@@ -82,7 +82,7 @@ function SourceInspectorTabSync({
 }
 
 function getStatusTone(status: SourceSummary["status"]): {
-  variant: "success" | "warning" | "danger" | "secondary";
+  variant: "success" | "warning" | "danger" | "neutral";
   dotClass: string;
 } {
   switch (status) {
@@ -94,7 +94,7 @@ function getStatusTone(status: SourceSummary["status"]): {
     case "needs_reauth":
       return { variant: "danger", dotClass: "bg-destructive" };
     default:
-      return { variant: "secondary", dotClass: "bg-muted-foreground" };
+      return { variant: "neutral", dotClass: "bg-muted-foreground" };
   }
 }
 
@@ -480,7 +480,7 @@ export function SourceInspectorView({
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <Badge variant="secondary">
+          <Badge variant="neutral">
             <LockIcon className="size-3" aria-hidden />
             <span>{t("readOnlyBadge")}</span>
           </Badge>
@@ -586,7 +586,7 @@ export function SourceInspectorView({
             </dl>
 
             {source.authType === "user_pass" ? (
-              <div className="flex flex-col gap-3 rounded-xl border border-border/60 bg-muted/25 p-3">
+              <div className="flex flex-col gap-3 rounded-xl border border-border/60 bg-muted/30 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-col gap-0.5 text-start">
                     <span className="text-xs font-semibold text-foreground">
@@ -725,7 +725,7 @@ export function SourceInspectorView({
             {source.lastError ? (
               <p
                 dir="auto"
-                className="break-words [overflow-wrap:anywhere] rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                className="break-words [overflow-wrap:anywhere] rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
               >
                 {source.lastError}
               </p>
@@ -749,7 +749,7 @@ export function SourceInspectorView({
               </Button>
               <Button
                 type="button"
-                variant="secondary"
+                variant="default"
                 onClick={() => openAgentForSource(source)}
               >
                 <span>{t("exploreWithAgent")}</span>
@@ -832,14 +832,14 @@ export function SourceInspectorView({
                 {manifest.capabilities.map((cap) => (
                   <div
                     key={cap.capabilityId}
-                    className="flex flex-col gap-1.5 rounded-xl border border-border/60 bg-muted/25 p-3 text-start"
+                    className="flex flex-col gap-1.5 rounded-xl border border-border/60 bg-muted/30 p-3 text-start"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-start text-sm font-medium text-foreground">
                         {cap.title[locale]}
                       </span>
                       <div className="flex items-center gap-1.5">
-                        <Badge variant="secondary">
+                        <Badge variant="neutral">
                           <span dir="ltr">{cap.httpMethod}</span>
                         </Badge>
                         <Badge variant="success">

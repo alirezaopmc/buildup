@@ -5,6 +5,7 @@ export const AgentEventTypeSchema = z.enum([
   "run.completed",
   "run.failed",
   "run.paused",
+  "conversation.updated",
   "message.started",
   "message.delta",
   "message.completed",

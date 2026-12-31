@@ -57,7 +57,7 @@ export function SettingsPageView() {
             </div>
           </CardHeader>
           <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-0.5 rounded-xl border border-border/60 bg-muted/25 p-3">
+            <div className="flex flex-col gap-0.5 rounded-xl border border-border/70 bg-muted/30 p-3">
               <span className="text-xs text-muted-foreground">
                 {tSettings("usernameLabel")}
               </span>
@@ -65,7 +65,7 @@ export function SettingsPageView() {
                 {user.username}
               </span>
             </div>
-            <div className="flex flex-col gap-0.5 rounded-xl border border-border/60 bg-muted/25 p-3">
+            <div className="flex flex-col gap-0.5 rounded-xl border border-border/70 bg-muted/30 p-3">
               <span className="text-xs text-muted-foreground">
                 {tSettings("emailLabel")}
               </span>
@@ -85,7 +85,7 @@ export function SettingsPageView() {
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle>{tLlm("title")}</CardTitle>
             {llmSettings?.configured ? (
-              <Badge variant="secondary">{tLlm("configuredBadge")}</Badge>
+              <Badge variant="success">{tLlm("configuredBadge")}</Badge>
             ) : null}
           </div>
           <CardDescription>{tLlm("description")}</CardDescription>

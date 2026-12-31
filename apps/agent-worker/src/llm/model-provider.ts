@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { DEFAULT_CONVERSATION_TITLE } from "@buildup/shared";
 import {
   AIMessage,
   type BaseMessage,
   HumanMessage,
+  SystemMessage,
   ToolMessage,
 } from "@langchain/core/messages";
 import { ChatOpenAI } from "@langchain/openai";
@@ -283,15 +285,64 @@ class MockAgentChatModel implements AgentChatModel {
   }
 }
 
-export async function createChatModelForUser(
+const TITLE_SYSTEM_PROMPT = [
+  "Generate a concise, descriptive conversation title based on the user's first message.",
+  "Rules:",
+  "- Return ONLY the title text, with no quotes, no prefix (like 'Title:'), no explanation, and no trailing punctuation.",
+  "- Use the same language as the user's message.",
+  "- Keep it short: 3 to 6 words (maximum 60 characters).",
+].join("\n");
+
+const MAX_GENERATED_TITLE_LENGTH = 80;
+const FALLBACK_TITLE_LENGTH = 60;
+
+export function fallbackTitleFromMessage(message: string): string {
+  const normalized = message.replace(/\s+/g, " ").trim();
+  if (!normalized) {
+    return DEFAULT_CONVERSATION_TITLE;
+  }
+  if (normalized.length <= FALLBACK_TITLE_LENGTH) {
+    return normalized;
+  }
+  const sliced = normalized.slice(0, FALLBACK_TITLE_LENGTH);
+  const lastSpace = sliced.lastIndexOf(" ");
+  const result = (lastSpace > 20 ? sliced.slice(0, lastSpace) : sliced).trim();
+  return result || DEFAULT_CONVERSATION_TITLE;
+}
+
+export function sanitizeConversationTitle(
+  raw: string,
+  fallback: string,
+): string {
+  const firstLine =
+    raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? "";
+  let cleaned = firstLine.replace(/\s+/g, " ").trim();
+  cleaned = cleaned.replace(/^["'`«»“”]+|["'`«»“”]+$/g, "").trim();
+  cleaned = cleaned.replace(/^(?:title|عنوان)\s*[:：]\s*/i, "").trim();
+  cleaned = cleaned.replace(/[.!?؟،,:;]+$/g, "").trim();
+  cleaned = cleaned.replace(/^["'`«»“”]+|["'`«»“”]+$/g, "").trim();
+  cleaned = cleaned.replace(/[.!?؟،,:;]+$/g, "").trim();
+  if (!cleaned) {
+    return fallback;
+  }
+  if (cleaned.length <= MAX_GENERATED_TITLE_LENGTH) {
+    return cleaned;
+  }
+  const sliced = cleaned.slice(0, MAX_GENERATED_TITLE_LENGTH);
+  const lastSpace = sliced.lastIndexOf(" ");
+  const truncated = (
+    lastSpace > 20 ? sliced.slice(0, lastSpace) : sliced
+  ).trim();
+  return truncated || fallback;
+}
+
+async function resolveLlmCredentials(
   config: AgentWorkerConfig,
   userSettings: UserLlmSettingsRow | null,
-  tools: ToolBindingDescriptor[],
-): Promise<AgentChatModel> {
-  if (config.llmMode === "mock") {
-    return new MockAgentChatModel();
-  }
-
+): Promise<{ safeBaseUrl: string; apiKey: string; modelName: string }> {
   let rawBaseUrl: string;
   let apiKey: string;
   let modelName: string;
@@ -326,6 +377,63 @@ export async function createChatModelForUser(
   const safeBaseUrl = await validateExternalBaseUrl(rawBaseUrl, {
     allowPrivate: config.allowPrivateLlmEndpoints,
   });
+
+  return { safeBaseUrl, apiKey, modelName };
+}
+
+export async function generateConversationTitle(
+  config: AgentWorkerConfig,
+  userSettings: UserLlmSettingsRow | null,
+  firstUserMessage: string,
+  options?: { signal?: AbortSignal },
+): Promise<string> {
+  const fallback = fallbackTitleFromMessage(firstUserMessage);
+  const trimmedInput = firstUserMessage.trim().slice(0, 2000);
+  if (!trimmedInput) {
+    return fallback;
+  }
+
+  if (config.llmMode === "mock") {
+    return fallback;
+  }
+
+  let apiKey = "";
+  try {
+    const resolved = await resolveLlmCredentials(config, userSettings);
+    apiKey = resolved.apiKey;
+    const model = new ChatOpenAI({
+      model: resolved.modelName,
+      apiKey: resolved.apiKey,
+      useResponsesApi: false,
+      temperature: 0,
+      configuration: { baseURL: resolved.safeBaseUrl },
+    });
+    const response = await model.invoke(
+      [new SystemMessage(TITLE_SYSTEM_PROMPT), new HumanMessage(trimmedInput)],
+      { signal: options?.signal },
+    );
+    return sanitizeConversationTitle(getTextContent(response), fallback);
+  } catch (err) {
+    if (err instanceof Error && apiKey && err.message.includes(apiKey)) {
+      throw new Error(err.message.split(apiKey).join("[REDACTED]"));
+    }
+    throw err;
+  }
+}
+
+export async function createChatModelForUser(
+  config: AgentWorkerConfig,
+  userSettings: UserLlmSettingsRow | null,
+  tools: ToolBindingDescriptor[],
+): Promise<AgentChatModel> {
+  if (config.llmMode === "mock") {
+    return new MockAgentChatModel();
+  }
+
+  const { safeBaseUrl, apiKey, modelName } = await resolveLlmCredentials(
+    config,
+    userSettings,
+  );
 
   const baseModel = new ChatOpenAI({
     model: modelName,

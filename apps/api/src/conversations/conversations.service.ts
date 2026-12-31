@@ -3,6 +3,7 @@ import {
   type Conversation,
   type ConversationStatus,
   type CreateConversationRequest,
+  DEFAULT_CONVERSATION_TITLE,
   type Message,
   type StartRunRequest,
   type StartRunResponse,
@@ -77,7 +78,7 @@ export class ConversationsService {
       .insert(conversations)
       .values({
         userId,
-        title: dto.title?.trim() || "New conversation",
+        title: dto.title?.trim() || DEFAULT_CONVERSATION_TITLE,
         status: "active",
       })
       .returning();

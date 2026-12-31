@@ -16,7 +16,7 @@ const EnvSchema = z.object({
   WORKER_ID: z.string().optional(),
   AGENT_LEASE_TTL_MS: z.coerce.number().int().positive().default(30_000),
   AGENT_CONCURRENCY: z.coerce.number().int().positive().default(4),
-  MAX_TOOL_ITERATIONS: z.coerce.number().int().positive().default(20),
+  MAX_TOOL_ITERATIONS: z.coerce.number().int().positive().default(40),
   SECRETS_ENCRYPTION_KEY: z.string().optional(),
   ALLOW_PRIVATE_LLM_ENDPOINTS: z.string().optional(),
   API_INTERNAL_URL: z.string().optional(),

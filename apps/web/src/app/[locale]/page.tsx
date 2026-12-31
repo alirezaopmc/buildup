@@ -73,7 +73,7 @@ function HomeContent({ isRtl }: { isRtl: boolean }) {
     <div className="flex flex-col gap-8 sm:gap-12">
       <section className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12 lg:gap-10">
         <div className="flex min-w-0 flex-col items-start gap-4 text-start lg:col-span-7">
-          <Badge variant="secondary">
+          <Badge variant="neutral">
             <LockIcon className="size-3.5 shrink-0" aria-hidden />
             <span>{t("badge")}</span>
           </Badge>
@@ -92,7 +92,7 @@ function HomeContent({ isRtl }: { isRtl: boolean }) {
         </div>
 
         <div className="min-w-0 lg:col-span-5">
-          <section className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card p-4 text-card-foreground shadow-sm sm:p-5">
+          <section className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card p-4 text-card-foreground shadow-xs sm:p-5">
             <div className="flex flex-col gap-1 text-start">
               <h2 className="text-sm font-semibold leading-snug text-foreground sm:text-[15px]">
                 {t("workflow.title")}
@@ -108,7 +108,7 @@ function HomeContent({ isRtl }: { isRtl: boolean }) {
                 return (
                   <li
                     key={step.key}
-                    className="flex items-start gap-3 rounded-xl border border-border/60 bg-muted/25 p-3 text-start"
+                    className="flex items-start gap-3 rounded-xl border border-border/60 bg-muted/30 p-3 text-start"
                   >
                     <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                       <Icon className="size-4" aria-hidden />

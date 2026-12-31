@@ -30,7 +30,7 @@ import { notifySourceCheckResult } from "@/lib/source-check";
 
 function getBadgeVariant(
   status: SourceSummary["status"],
-): "success" | "warning" | "danger" | "secondary" {
+): "success" | "warning" | "danger" | "neutral" {
   switch (status) {
     case "live":
       return "success";
@@ -40,7 +40,7 @@ function getBadgeVariant(
     case "needs_reauth":
       return "danger";
     default:
-      return "secondary";
+      return "neutral";
   }
 }
 
@@ -241,14 +241,14 @@ export default function SourcesIndexPage() {
                   {source.lastError ? (
                     <p
                       dir="auto"
-                      className="break-words [overflow-wrap:anywhere] rounded-lg bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+                      className="break-words [overflow-wrap:anywhere] rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
                     >
                       {source.lastError}
                     </p>
                   ) : null}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
                       type="button"
@@ -266,7 +266,7 @@ export default function SourcesIndexPage() {
                     </Button>
                     <Button
                       type="button"
-                      variant="secondary"
+                      variant="outline"
                       size="sm"
                       onClick={() => handleExploreWithAgent(source)}
                     >

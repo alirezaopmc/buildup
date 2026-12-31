@@ -86,13 +86,13 @@ function buildDefaultFields(interrupt: AgentInterrupt): InterruptField[] {
 
 function getStatusBadgeVariant(
   status: AgentInterrupt["status"],
-): "default" | "success" | "warning" | "destructive" | "secondary" | "outline" {
+): "default" | "success" | "warning" | "danger" | "neutral" | "outline" {
   switch (status) {
     case "pending":
       return "warning";
     case "validating":
     case "resuming":
-      return "secondary";
+      return "neutral";
     case "resolved":
     case "completed":
       return "success";
@@ -100,7 +100,7 @@ function getStatusBadgeVariant(
     case "cancelled":
     case "expired":
     case "failed":
-      return "destructive";
+      return "danger";
     default:
       return "outline";
   }

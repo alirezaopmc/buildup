@@ -1,14 +1,8 @@
 "use client";
 
 import type { UserLlmSettings } from "@buildup/shared";
-import {
-  Badge,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@manovaspace/ui";
+import { Badge } from "@manovaspace/ui";
+import { ResponsiveSheet } from "@manovaspace/ui/experimental";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
@@ -24,29 +18,31 @@ export function LlmSettingsDialog({
   onOpenChange,
 }: LlmSettingsDialogProps) {
   const t = useTranslations("llmSettings");
+  const tCommon = useTranslations("common");
   const [settings, setSettings] = useState<UserLlmSettings | null>(null);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <div className="flex flex-wrap items-center gap-2">
-            <DialogTitle>{t("title")}</DialogTitle>
-            {settings?.configured ? (
-              <Badge variant="secondary">{t("configuredBadge")}</Badge>
-            ) : null}
-          </div>
-          <DialogDescription>{t("description")}</DialogDescription>
-        </DialogHeader>
-
-        <LlmSettingsForm
-          variant="dialog"
-          active={open}
-          formId="llm-settings-dialog-form"
-          onSettingsChange={setSettings}
-          onClose={() => onOpenChange(false)}
-        />
-      </DialogContent>
-    </Dialog>
+    <ResponsiveSheet
+      open={open}
+      onOpenChange={onOpenChange}
+      presentation="modal"
+      title={t("title")}
+      description={t("description")}
+      closeLabel={tCommon("close")}
+      className="sm:max-w-lg"
+      headerActions={
+        settings?.configured ? (
+          <Badge variant="success">{t("configuredBadge")}</Badge>
+        ) : null
+      }
+    >
+      <LlmSettingsForm
+        variant="dialog"
+        active={open}
+        formId="llm-settings-dialog-form"
+        onSettingsChange={setSettings}
+        onClose={() => onOpenChange(false)}
+      />
+    </ResponsiveSheet>
   );
 }

@@ -27,10 +27,10 @@ export interface NavMenuSubItem {
 }
 
 const itemBaseClass =
-  "flex w-full items-center gap-2.5 rounded-e-md border-s-2 px-3 py-2 text-start text-sm font-medium outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+  "flex w-full items-center gap-2.5 rounded-e-md border-s-2 px-3 py-2 text-start text-sm font-medium outline-hidden transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring";
 
 const subItemBaseClass =
-  "flex w-full items-center gap-2 rounded-e-md border-s-2 py-2 pe-3 ps-9 text-start text-sm outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+  "flex w-full items-center gap-2 rounded-e-md border-s-2 py-2 pe-3 ps-9 text-start text-sm outline-hidden transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring";
 
 function itemStateClass(active: boolean): string {
   return active
@@ -75,7 +75,7 @@ export function NavMenuLink({
       ) : null}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {badge !== undefined ? (
-        <Badge variant="secondary">{formatNavBadge(badge, locale)}</Badge>
+        <Badge variant="neutral">{formatNavBadge(badge, locale)}</Badge>
       ) : null}
     </Link>
   );
@@ -195,7 +195,7 @@ export function NavMenuSection({
                   ) : null}
                   <span className="min-w-0 flex-1 truncate">{sub.label}</span>
                   {sub.badge !== undefined ? (
-                    <Badge variant="secondary">
+                    <Badge variant="neutral">
                       {formatNavBadge(sub.badge, locale)}
                     </Badge>
                   ) : null}

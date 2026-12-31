@@ -203,9 +203,24 @@ export class LlmSettingsService {
     }
   }
 
+  private hasServerFallback(): boolean {
+    return (
+      this.configService.llmMode === "mock" ||
+      (this.configService.llmMode === "auto" &&
+        Boolean(
+          this.configService.openaiBaseUrl?.trim() &&
+            this.configService.openaiApiKey?.trim() &&
+            this.configService.openaiModel?.trim(),
+        ))
+    );
+  }
+
   async getSettings(userId: string): Promise<UserLlmSettings> {
     const row = await this.findRowByUserId(userId);
-    return toSanitizedSettings(row);
+    return {
+      ...toSanitizedSettings(row),
+      serverFallbackConfigured: this.hasServerFallback(),
+    };
   }
 
   async hasConfiguredSettings(userId: string): Promise<boolean> {

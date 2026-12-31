@@ -47,6 +47,7 @@ import { MenuPreferences } from "@/components/layout/menu-preferences";
 import {
   NavMenuLink,
   NavMenuSection,
+  NavMenuSubAction,
 } from "@/components/layout/nav-menu-section";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { safeDecodePathSegment } from "@/lib/source-prompts";
@@ -190,19 +191,14 @@ function WorkspaceNavItems({
         items={pageSubItems}
         onNavigate={onNavigate}
         action={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="w-full justify-start"
+          <NavMenuSubAction
+            label={tPages("create")}
+            icon={PlusIcon}
             onClick={() => {
               onNavigate?.();
               setCreatePageOpen(true);
             }}
-          >
-            <PlusIcon className="size-3.5" aria-hidden />
-            <span>{tPages("create")}</span>
-          </Button>
+          />
         }
       />
 
@@ -214,19 +210,14 @@ function WorkspaceNavItems({
         items={sourceSubItems}
         onNavigate={onNavigate}
         action={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="w-full justify-start"
+          <NavMenuSubAction
+            label={tSources("addSource")}
+            icon={PlusIcon}
             onClick={() => {
               onNavigate?.();
               setAddSourceOpen(true);
             }}
-          >
-            <PlusIcon className="size-3.5" aria-hidden />
-            <span>{tSources("addSource")}</span>
-          </Button>
+          />
         }
       />
     </nav>
@@ -472,7 +463,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const closeMenu = () => setMenuOpen(false);
 
   return (
-    <div className="flex min-h-dvh w-full bg-muted/35 text-foreground">
+    <div className="flex min-h-dvh w-full bg-background text-foreground">
       <Suspense fallback={null}>
         <WorkspaceQuerySync onSourceTabChange={setActiveSourceTab} />
       </Suspense>
@@ -610,7 +601,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           id="workspace-nav-sheet"
           side="start"
           closeLabel={tCommon("close")}
-          className="flex w-72 max-w-[85vw] flex-col gap-0 p-0 lg:hidden"
+          className="flex w-full max-w-none flex-col gap-0 p-0 sm:max-w-none lg:hidden"
         >
           <SheetHeader className="border-b border-border/70 px-4 py-3.5">
             <SheetTitle className="flex items-center gap-2">
@@ -676,7 +667,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             closeLabel={tCommon("close")}
             className="flex w-full max-w-lg flex-col gap-0 overflow-y-auto p-0"
           >
-            <SheetHeader className="flex flex-row items-center justify-between gap-2 border-b border-border/60">
+            <SheetHeader className="flex flex-row items-center justify-between gap-2 border-b border-border/70">
               <SheetTitle className="min-w-0 truncate">
                 {tSources("title")}
               </SheetTitle>

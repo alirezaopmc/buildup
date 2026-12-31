@@ -42,7 +42,7 @@
   --color-status-warning-foreground: var(--status-warning-foreground);
   --color-status-danger: var(--status-danger);
   --color-status-danger-foreground: var(--status-danger-foreground);
-  --color-chart-1: var(--chart-1);
+  --color-chart-1: var(--primary);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
@@ -70,4 +70,67 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
+}
+
+/* Unify focus indicators into a single crisp ring using --ring instead of
+   stacking border-ring + ring-ring/50 (which renders two mismatched blues). */
+:is(
+  [data-slot="button"],
+  [data-slot="alert-dialog-action"],
+  [data-slot="alert-dialog-cancel"],
+  [data-slot="badge"],
+  [data-slot="tabs-trigger"],
+  [data-slot="select-trigger"],
+  [data-slot="checkbox"],
+  [data-slot="switch"],
+  [data-slot="textarea"]
+):not([aria-invalid="true"]):focus-visible {
+  --tw-ring-color: transparent;
+  --tw-ring-shadow: 0 0 #0000;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Keep resting neutral border on outlined buttons & alert cancel instead of
+   turning it blue on top of the focus outline. */
+:is(
+  [data-slot="alert-dialog-cancel"],
+  [data-slot="button"][data-variant="outline"],
+  [data-slot="button"][data-variant="secondary"],
+  [data-slot="button"][data-variant="solid"]
+):not([aria-invalid="true"]):focus-visible {
+  border-color: var(--border);
+}
+
+/* TabsTrigger sits inside a muted pill track; keep its border transparent. */
+[data-slot="tabs-trigger"]:not([aria-invalid="true"]):focus-visible {
+  border-color: transparent;
+}
+
+/* Keep checked checkbox/switch primary styling and resting input border on
+   select/textarea instead of stacking a second blue border. */
+:is([data-slot="select-trigger"], [data-slot="textarea"]):not(
+  [aria-invalid="true"]
+):focus-visible,
+:is([data-slot="checkbox"], [data-slot="switch"]):not(
+  [aria-invalid="true"]
+):not([data-state="checked"]):focus-visible {
+  border-color: var(--input);
+}
+
+/* Input fields: single crisp border highlight in --ring without ring/50 halo. */
+[data-slot="input-root"]:not([aria-invalid="true"]):not(
+  :has([aria-invalid="true"])
+):focus-within {
+  --tw-ring-color: transparent;
+  --tw-ring-shadow: 0 0 #0000;
+  border-color: var(--ring);
+}
+
+[data-slot="input"]:not([data-slot="input-root"] [data-slot="input"]):not(
+  [aria-invalid="true"]
+):focus-visible {
+  --tw-ring-color: transparent;
+  --tw-ring-shadow: 0 0 #0000;
+  border-color: var(--ring);
 }

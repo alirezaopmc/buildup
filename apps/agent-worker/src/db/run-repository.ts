@@ -1,6 +1,7 @@
 import {
   type AgentEventRecord,
   type AgentEventType,
+  DEFAULT_CONVERSATION_TITLES,
   type InterruptInputSchemaSpec,
   type InterruptStatus,
   type InterruptType,
@@ -198,6 +199,36 @@ export class RunRepository {
       return true;
     }
     return row.cancel_requested_at !== null || row.status === "cancelled";
+  }
+
+  async getConversationTitle(conversationId: string): Promise<string | null> {
+    const res = await this.pool.query<{ title: string }>(
+      "SELECT title FROM conversations WHERE id = $1 LIMIT 1",
+      [conversationId],
+    );
+    return res.rows[0]?.title ?? null;
+  }
+
+  async updateConversationTitleIfDefault(
+    conversationId: string,
+    title: string,
+  ): Promise<string | null> {
+    const trimmed = title.trim().slice(0, 200);
+    if (!trimmed) {
+      return null;
+    }
+    const res = await this.pool.query<{ title: string }>(
+      `
+        UPDATE conversations
+        SET title = $2,
+            updated_at = NOW()
+        WHERE id = $1
+          AND (btrim(title) = '' OR btrim(title) = ANY($3::text[]))
+        RETURNING title
+      `,
+      [conversationId, trimmed, [...DEFAULT_CONVERSATION_TITLES]],
+    );
+    return res.rows[0]?.title ?? null;
   }
 
   async loadConversationHistory(

@@ -5,6 +5,24 @@ export const QUEUE_NAMES = {
   BROWSER_JOBS: "browser-jobs",
 } as const;
 
+export const DEFAULT_CONVERSATION_TITLE = "New conversation";
+export const DEFAULT_CONVERSATION_TITLES = [
+  DEFAULT_CONVERSATION_TITLE,
+  "گفت‌وگوی جدید",
+] as const;
+
+export function isDefaultConversationTitle(
+  title: string | null | undefined,
+): boolean {
+  const trimmed = title?.trim() ?? "";
+  return (
+    !trimmed ||
+    DEFAULT_CONVERSATION_TITLES.includes(
+      trimmed as (typeof DEFAULT_CONVERSATION_TITLES)[number],
+    )
+  );
+}
+
 export const ConversationStatusSchema = z.enum(["active", "archived"]);
 export type ConversationStatus = z.infer<typeof ConversationStatusSchema>;
 

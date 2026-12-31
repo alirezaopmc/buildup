@@ -7,17 +7,13 @@ import {
   AlertTitle,
   Badge,
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
   EmptyState,
   Field,
   Input,
   Spinner,
   toast,
 } from "@manovaspace/ui";
+import { ResponsiveSheet } from "@manovaspace/ui/experimental";
 import {
   AlertTriangleIcon,
   GlobeAltIcon,
@@ -36,10 +32,10 @@ export interface McpSettingsDialogProps {
 
 function connectionBadgeVariant(
   status: McpConnection["status"] | undefined,
-): "success" | "destructive" | "secondary" {
+): "success" | "danger" | "neutral" {
   if (status === "connected") return "success";
-  if (status === "error") return "destructive";
-  return "secondary";
+  if (status === "error") return "danger";
+  return "neutral";
 }
 
 export function McpSettingsDialog({
@@ -47,6 +43,7 @@ export function McpSettingsDialog({
   onOpenChange,
 }: McpSettingsDialogProps) {
   const t = useTranslations("mcpSettings");
+  const tCommon = useTranslations("common");
 
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -196,274 +193,289 @@ export function McpSettingsDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2 pe-6">
-            <DialogTitle>{t("title")}</DialogTitle>
-            <Button
-              type="button"
-              size="sm"
-              variant={showAddForm ? "secondary" : "outline"}
-              onClick={() => {
-                setShowAddForm((prev) => !prev);
-                setActionError(null);
-              }}
-            >
-              <PlusIcon className="size-3.5" aria-hidden />
-              <span>{showAddForm ? t("cancel") : t("addServer")}</span>
-            </Button>
-          </div>
-          <DialogDescription>{t("description")}</DialogDescription>
-        </DialogHeader>
-
-        <div className="flex max-h-[70dvh] flex-col gap-3 overflow-y-auto px-0.5 py-1">
-          {actionError ? (
-            <Alert variant="destructive">
-              <AlertTriangleIcon className="size-4" aria-hidden />
-              <AlertTitle>{t("errorTitle")}</AlertTitle>
-              <AlertDescription>{actionError}</AlertDescription>
-            </Alert>
-          ) : null}
-
-          {showAddForm ? (
-            <form
-              onSubmit={(event) => void handleAddServer(event)}
-              className="flex flex-col gap-3 rounded-xl border border-border bg-muted/25 p-3"
-            >
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field label={t("nameLabel")} htmlFor="mcp-server-name">
-                  <Input
-                    id="mcp-server-name"
-                    value={name}
-                    disabled={creating}
-                    placeholder={t("namePlaceholder")}
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </Field>
-                <Field label={t("slugLabel")} htmlFor="mcp-server-slug">
-                  <Input
-                    id="mcp-server-slug"
-                    dir="ltr"
-                    value={slug}
-                    disabled={creating}
-                    placeholder="my-mcp-server"
-                    onChange={(event) => setSlug(event.target.value)}
-                  />
-                </Field>
+    <ResponsiveSheet
+      open={open}
+      onOpenChange={onOpenChange}
+      presentation="modal"
+      title={t("title")}
+      description={t("description")}
+      closeLabel={tCommon("close")}
+      className="sm:max-w-xl"
+      headerActions={
+        <Button
+          type="button"
+          size="sm"
+          variant={showAddForm ? "secondary" : "outline"}
+          onClick={() => {
+            setShowAddForm((prev) => !prev);
+            setActionError(null);
+          }}
+        >
+          <PlusIcon className="size-3.5" aria-hidden />
+          <span>{showAddForm ? t("cancel") : t("addServer")}</span>
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        {actionError ? (
+          <Alert variant="destructive">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangleIcon
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden
+              />
+              <div className="min-w-0 flex-1">
+                <AlertTitle>{t("errorTitle")}</AlertTitle>
+                <AlertDescription>{actionError}</AlertDescription>
               </div>
-              <Field label={t("urlLabel")} htmlFor="mcp-server-url">
-                <Input
-                  id="mcp-server-url"
-                  type="url"
-                  dir="ltr"
-                  value={url}
-                  disabled={creating}
-                  placeholder="https://mcp.example.com/mcp"
-                  onChange={(event) => setUrl(event.target.value)}
-                />
-              </Field>
-              <Field
-                label={t("allowedToolsLabel")}
-                htmlFor="mcp-server-allowed-tools"
-              >
-                <Input
-                  id="mcp-server-allowed-tools"
-                  dir="ltr"
-                  value={allowedToolsRaw}
-                  disabled={creating}
-                  placeholder="search_docs, list_items"
-                  onChange={(event) => setAllowedToolsRaw(event.target.value)}
-                />
-              </Field>
-              <div className="flex justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={creating}
-                  onClick={() => setShowAddForm(false)}
-                >
-                  {t("cancel")}
-                </Button>
-                <Button type="submit" size="sm" disabled={creating}>
-                  {creating ? (
-                    <>
-                      <Spinner size="sm" decorative />
-                      <span>{t("saving")}</span>
-                    </>
-                  ) : (
-                    <span>{t("save")}</span>
-                  )}
-                </Button>
-              </div>
-            </form>
-          ) : null}
-
-          {loading ? (
-            <div className="flex flex-col items-center justify-center gap-3 py-10 text-sm text-muted-foreground">
-              <Spinner size="md" decorative />
-              <span>{t("loading")}</span>
             </div>
-          ) : loadError ? (
-            <Alert variant="destructive">
-              <AlertTriangleIcon className="size-4" aria-hidden />
-              <AlertTitle>{t("errorTitle")}</AlertTitle>
-              <AlertDescription>
-                <div className="flex flex-col items-start gap-2">
-                  <span>{loadError}</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void loadAll()}
-                  >
-                    {t("retry")}
-                  </Button>
-                </div>
-              </AlertDescription>
-            </Alert>
-          ) : servers.length === 0 ? (
-            <EmptyState
-              icon={<GlobeAltIcon className="size-6" aria-hidden />}
-              title={t("emptyTitle")}
-              description={t("emptyDescription")}
-            />
-          ) : (
-            <div className="flex flex-col gap-2.5">
-              {servers.map((server) => {
-                const conn = connections.find(
-                  (item) => item.serverId === server.id,
-                );
-                const status = conn?.status ?? "disconnected";
-                const isConnected = status === "connected";
-                const isBusy = busyServerId === server.id;
+          </Alert>
+        ) : null}
 
-                return (
-                  <div
-                    key={server.id}
-                    className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate text-sm font-medium text-foreground">
-                            {server.name}
-                          </span>
-                          <Badge variant="outline">{server.scope}</Badge>
-                          <Badge variant={connectionBadgeVariant(status)}>
-                            {t(`statuses.${status}`)}
-                          </Badge>
-                        </div>
-                        <p
-                          dir="ltr"
-                          className="truncate text-start text-xs text-muted-foreground"
-                        >
-                          {server.slug} · {server.url}
-                        </p>
+        {showAddForm ? (
+          <form
+            onSubmit={(event) => void handleAddServer(event)}
+            className="flex flex-col gap-3 rounded-xl border border-border/70 bg-muted/30 p-3"
+          >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label={t("nameLabel")} htmlFor="mcp-server-name">
+                <Input
+                  id="mcp-server-name"
+                  value={name}
+                  disabled={creating}
+                  placeholder={t("namePlaceholder")}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </Field>
+              <Field label={t("slugLabel")} htmlFor="mcp-server-slug">
+                <Input
+                  id="mcp-server-slug"
+                  dir="ltr"
+                  value={slug}
+                  disabled={creating}
+                  placeholder="my-mcp-server"
+                  onChange={(event) => setSlug(event.target.value)}
+                />
+              </Field>
+            </div>
+            <Field label={t("urlLabel")} htmlFor="mcp-server-url">
+              <Input
+                id="mcp-server-url"
+                type="url"
+                dir="ltr"
+                value={url}
+                disabled={creating}
+                placeholder="https://mcp.example.com/mcp"
+                onChange={(event) => setUrl(event.target.value)}
+              />
+            </Field>
+            <Field
+              label={t("allowedToolsLabel")}
+              htmlFor="mcp-server-allowed-tools"
+            >
+              <Input
+                id="mcp-server-allowed-tools"
+                dir="ltr"
+                value={allowedToolsRaw}
+                disabled={creating}
+                placeholder="search_docs, list_items"
+                onChange={(event) => setAllowedToolsRaw(event.target.value)}
+              />
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={creating}
+                onClick={() => setShowAddForm(false)}
+              >
+                {t("cancel")}
+              </Button>
+              <Button type="submit" size="sm" disabled={creating}>
+                {creating ? (
+                  <>
+                    <Spinner size="sm" decorative />
+                    <span>{t("saving")}</span>
+                  </>
+                ) : (
+                  <span>{t("save")}</span>
+                )}
+              </Button>
+            </div>
+          </form>
+        ) : null}
+
+        {loading ? (
+          <div className="flex flex-col items-center justify-center gap-3 py-10 text-sm text-muted-foreground">
+            <Spinner size="md" decorative />
+            <span>{t("loading")}</span>
+          </div>
+        ) : loadError ? (
+          <Alert variant="destructive">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangleIcon
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden
+              />
+              <div className="min-w-0 flex-1">
+                <AlertTitle>{t("errorTitle")}</AlertTitle>
+                <AlertDescription>
+                  <div className="flex flex-col items-start gap-2">
+                    <span>{loadError}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void loadAll()}
+                    >
+                      {t("retry")}
+                    </Button>
+                  </div>
+                </AlertDescription>
+              </div>
+            </div>
+          </Alert>
+        ) : servers.length === 0 ? (
+          <EmptyState
+            icon={<GlobeAltIcon className="size-6" aria-hidden />}
+            title={t("emptyTitle")}
+            description={t("emptyDescription")}
+          />
+        ) : (
+          <div className="flex flex-col gap-2.5">
+            {servers.map((server) => {
+              const conn = connections.find(
+                (item) => item.serverId === server.id,
+              );
+              const status = conn?.status ?? "disconnected";
+              const isConnected = status === "connected";
+              const isBusy = busyServerId === server.id;
+
+              return (
+                <div
+                  key={server.id}
+                  className="flex flex-col gap-2.5 rounded-xl border border-border/70 bg-card p-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-sm font-medium text-foreground">
+                          {server.name}
+                        </span>
+                        <Badge variant="outline">{server.scope}</Badge>
+                        <Badge variant={connectionBadgeVariant(status)}>
+                          {t(`statuses.${status}`)}
+                        </Badge>
                       </div>
+                      <p
+                        dir="ltr"
+                        className="truncate text-start text-xs text-muted-foreground"
+                      >
+                        {server.slug} · {server.url}
+                      </p>
+                    </div>
 
-                      {server.scope === "user" ? (
+                    {server.scope === "user" ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={isBusy}
+                        aria-label={t("delete")}
+                        onClick={() => void handleDelete(server.id)}
+                      >
+                        {isBusy ? (
+                          <Spinner size="sm" decorative />
+                        ) : (
+                          <TrashIcon className="size-4" aria-hidden />
+                        )}
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  {conn?.lastError ? (
+                    <Alert variant="destructive">
+                      <AlertDescription>{conn.lastError}</AlertDescription>
+                    </Alert>
+                  ) : null}
+
+                  {conn && conn.discoveredTools.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-muted-foreground">
+                        {t("toolsCount", {
+                          count: conn.discoveredTools.length,
+                        })}
+                      </span>
+                      {conn.discoveredTools.slice(0, 6).map((tool) => (
+                        <Badge key={tool.name} variant="outline">
+                          {tool.name}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    {!isConnected ? (
+                      <>
+                        <Input
+                          type="password"
+                          dir="ltr"
+                          value={tokenInputs[server.id] ?? ""}
+                          disabled={isBusy}
+                          placeholder={t("tokenPlaceholder")}
+                          aria-label={t("tokenPlaceholder")}
+                          className="min-w-0 flex-1"
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setTokenInputs((prev) => ({
+                              ...prev,
+                              [server.id]: value,
+                            }));
+                          }}
+                        />
                         <Button
                           type="button"
-                          variant="ghost"
-                          size="icon-sm"
+                          size="sm"
                           disabled={isBusy}
-                          aria-label={t("delete")}
-                          onClick={() => void handleDelete(server.id)}
+                          onClick={() => void handleConnect(server.id)}
                         >
                           {isBusy ? (
                             <Spinner size="sm" decorative />
                           ) : (
-                            <TrashIcon className="size-4" aria-hidden />
+                            <span>{t("connect")}</span>
                           )}
                         </Button>
-                      ) : null}
-                    </div>
-
-                    {conn?.lastError ? (
-                      <Alert variant="destructive">
-                        <AlertDescription>{conn.lastError}</AlertDescription>
-                      </Alert>
-                    ) : null}
-
-                    {conn && conn.discoveredTools.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      </>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2 sm:w-full">
                         <span className="text-xs text-muted-foreground">
-                          {t("toolsCount", {
-                            count: conn.discoveredTools.length,
-                          })}
+                          {conn?.tokenHint
+                            ? t("tokenHint", { hint: conn.tokenHint })
+                            : t("noCredentialHint")}
                         </span>
-                        {conn.discoveredTools.slice(0, 6).map((tool) => (
-                          <Badge key={tool.name} variant="outline">
-                            {tool.name}
-                          </Badge>
-                        ))}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isBusy}
+                          onClick={() => void handleDisconnect(server.id)}
+                        >
+                          {isBusy ? (
+                            <Spinner size="sm" decorative />
+                          ) : (
+                            <span>{t("disconnect")}</span>
+                          )}
+                        </Button>
                       </div>
-                    ) : null}
-
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                      {!isConnected ? (
-                        <>
-                          <Input
-                            type="password"
-                            dir="ltr"
-                            value={tokenInputs[server.id] ?? ""}
-                            disabled={isBusy}
-                            placeholder={t("tokenPlaceholder")}
-                            aria-label={t("tokenPlaceholder")}
-                            className="min-w-0 flex-1"
-                            onChange={(event) => {
-                              const value = event.target.value;
-                              setTokenInputs((prev) => ({
-                                ...prev,
-                                [server.id]: value,
-                              }));
-                            }}
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={isBusy}
-                            onClick={() => void handleConnect(server.id)}
-                          >
-                            {isBusy ? (
-                              <Spinner size="sm" decorative />
-                            ) : (
-                              <span>{t("connect")}</span>
-                            )}
-                          </Button>
-                        </>
-                      ) : (
-                        <div className="flex items-center justify-between gap-2 sm:w-full">
-                          <span className="text-xs text-muted-foreground">
-                            {conn?.tokenHint
-                              ? t("tokenHint", { hint: conn.tokenHint })
-                              : t("noCredentialHint")}
-                          </span>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={isBusy}
-                            onClick={() => void handleDisconnect(server.id)}
-                          >
-                            {isBusy ? (
-                              <Spinner size="sm" decorative />
-                            ) : (
-                              <span>{t("disconnect")}</span>
-                            )}
-                          </Button>
-                        </div>
-                      )}
-                    </div>
+                    )}
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </ResponsiveSheet>
   );
 }
