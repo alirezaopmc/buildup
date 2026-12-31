@@ -121,6 +121,18 @@ export const MessageContentPartSchema = z.discriminatedUnion("type", [
     interruptType: z.string().min(1),
     status: z.string().min(1),
   }),
+  z.object({
+    type: z.literal("page_ref"),
+    pageId: z.string().min(1).optional(),
+    slug: z.string().min(1),
+    title: z.string().min(1),
+    widgetCount: z.number().int().min(0).optional(),
+  }),
+  z.object({
+    type: z.literal("source_ref"),
+    sourceId: z.string().min(1),
+    name: z.string().min(1),
+  }),
 ]);
 export type MessageContentPart = z.infer<typeof MessageContentPartSchema>;
 

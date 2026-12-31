@@ -6,6 +6,7 @@ import {
   type CreateConversationRequest,
   DEFAULT_CONVERSATION_TITLE,
   type Message,
+  type MessageContentPart,
   type StartRunRequest,
   type StartRunResponse,
   type UpdateConversationRequest,
@@ -17,7 +18,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from "@nestjs/common";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 
 import { AppConfigService } from "../config/config.module.js";
 import { DbService } from "../db/db.service.js";
@@ -27,6 +28,7 @@ import {
   conversations,
   type MessageRow,
   messages,
+  toolExecutions,
 } from "../db/schema.js";
 import { LlmSettingsService } from "../llm-settings/llm-settings.service.js";
 import { OutboxService } from "../outbox/outbox.service.js";
@@ -60,6 +62,164 @@ function toMessage(row: MessageRow): Message {
     runId: row.runId,
     createdAt: row.createdAt.toISOString(),
   };
+}
+
+export const OUTPUT_TOOL_NAMES = [
+  "workspace.create_output_page",
+  "workspace.add_source",
+] as const;
+
+export function extractOutputPartFromToolExecution(
+  toolName: string,
+  output: Record<string, unknown> | null,
+): MessageContentPart | null {
+  if (!output || typeof output !== "object") {
+    return null;
+  }
+
+  if (toolName === "workspace.create_output_page") {
+    const slug = typeof output.slug === "string" ? output.slug.trim() : "";
+    if (!slug) {
+      return null;
+    }
+    const title =
+      typeof output.title === "string" && output.title.trim().length > 0
+        ? output.title.trim()
+        : slug;
+    const pageId =
+      typeof output.pageId === "string" && output.pageId.trim().length > 0
+        ? output.pageId.trim()
+        : undefined;
+    const widgetCount =
+      typeof output.widgetCount === "number" &&
+      Number.isInteger(output.widgetCount) &&
+      output.widgetCount >= 0
+        ? output.widgetCount
+        : Array.isArray(output.widgets)
+          ? output.widgets.length
+          : undefined;
+    return {
+      type: "page_ref",
+      slug,
+      title,
+      ...(pageId ? { pageId } : {}),
+      ...(widgetCount !== undefined ? { widgetCount } : {}),
+    };
+  }
+
+  if (toolName === "workspace.add_source") {
+    const source =
+      output.source && typeof output.source === "object"
+        ? (output.source as Record<string, unknown>)
+        : null;
+    if (!source) {
+      return null;
+    }
+    const sourceId = typeof source.id === "string" ? source.id.trim() : "";
+    if (!sourceId) {
+      return null;
+    }
+    const nameObj =
+      source.name && typeof source.name === "object"
+        ? (source.name as Record<string, unknown>)
+        : null;
+    const name =
+      typeof source.name === "string" && source.name.trim().length > 0
+        ? source.name.trim()
+        : typeof nameObj?.fa === "string" && nameObj.fa.trim().length > 0
+          ? nameObj.fa.trim()
+          : typeof nameObj?.en === "string" && nameObj.en.trim().length > 0
+            ? nameObj.en.trim()
+            : sourceId;
+    return {
+      type: "source_ref",
+      sourceId,
+      name,
+    };
+  }
+
+  return null;
+}
+
+export function attachOutputPartsToMessages(
+  messageList: Message[],
+  executions: Array<{
+    runId: string;
+    toolName: string;
+    output: Record<string, unknown> | null;
+  }>,
+): Message[] {
+  if (messageList.length === 0 || executions.length === 0) {
+    return messageList;
+  }
+
+  const lastAssistantIdxByRun = new Map<string, number>();
+  for (let i = 0; i < messageList.length; i += 1) {
+    const msg = messageList[i];
+    if (msg?.role === "assistant" && msg.runId) {
+      lastAssistantIdxByRun.set(msg.runId, i);
+    }
+  }
+
+  if (lastAssistantIdxByRun.size === 0) {
+    return messageList;
+  }
+
+  const result = messageList.slice();
+  const extraPartsByIdx = new Map<number, MessageContentPart[]>();
+  const seenKeysByIdx = new Map<number, Set<string>>();
+
+  const getKey = (part: MessageContentPart): string | null => {
+    if (part.type === "page_ref") return `page:${part.slug}`;
+    if (part.type === "source_ref") return `source:${part.sourceId}`;
+    return null;
+  };
+
+  for (const exec of executions) {
+    const targetIdx = lastAssistantIdxByRun.get(exec.runId);
+    if (targetIdx === undefined) {
+      continue;
+    }
+    const part = extractOutputPartFromToolExecution(exec.toolName, exec.output);
+    if (!part) {
+      continue;
+    }
+    const key = getKey(part);
+    if (!key) {
+      continue;
+    }
+
+    let seen = seenKeysByIdx.get(targetIdx);
+    if (!seen) {
+      seen = new Set<string>();
+      for (const existingPart of result[targetIdx]?.content ?? []) {
+        const existingKey = getKey(existingPart);
+        if (existingKey) {
+          seen.add(existingKey);
+        }
+      }
+      seenKeysByIdx.set(targetIdx, seen);
+    }
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+
+    const extras = extraPartsByIdx.get(targetIdx) ?? [];
+    extras.push(part);
+    extraPartsByIdx.set(targetIdx, extras);
+  }
+
+  for (const [idx, extras] of extraPartsByIdx.entries()) {
+    const existing = result[idx];
+    if (!existing) continue;
+    result[idx] = {
+      ...existing,
+      content: [...existing.content, ...extras],
+    };
+  }
+
+  return result;
 }
 
 @Injectable()
@@ -177,7 +337,36 @@ export class ConversationsService {
       .where(eq(messages.conversationId, conversationId))
       .orderBy(asc(messages.createdAt));
 
-    return rows.map(toMessage);
+    const result = rows.map(toMessage);
+    const runIds = [
+      ...new Set(
+        result
+          .filter((msg) => msg.role === "assistant" && msg.runId !== null)
+          .map((msg) => msg.runId as string),
+      ),
+    ];
+
+    if (runIds.length === 0) {
+      return result;
+    }
+
+    const outputExecutions = await this.dbService.db
+      .select({
+        runId: toolExecutions.runId,
+        toolName: toolExecutions.toolName,
+        output: toolExecutions.output,
+      })
+      .from(toolExecutions)
+      .where(
+        and(
+          inArray(toolExecutions.runId, runIds),
+          eq(toolExecutions.status, "completed"),
+          inArray(toolExecutions.toolName, [...OUTPUT_TOOL_NAMES]),
+        ),
+      )
+      .orderBy(asc(toolExecutions.createdAt));
+
+    return attachOutputPartsToMessages(result, outputExecutions);
   }
 
   async startRun(

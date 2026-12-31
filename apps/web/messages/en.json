@@ -576,8 +576,11 @@
     "outputs": {
       "pageCreated": "Output page created",
       "openPage": "Open page: {title}",
+      "openPageAction": "Open page",
+      "pageWidgetCount": "{count} widgets",
       "sourceAdded": "Source added",
-      "inspectSource": "Inspect source: {name}"
+      "inspectSource": "Inspect source: {name}",
+      "inspectSourceAction": "Inspect source"
     },
     "errors": {
       "title": "Error",
