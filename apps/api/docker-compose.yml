@@ -1,0 +1,22 @@
+# Local Postgres for Buildup API development (Drizzle ORM).
+# Usage: docker compose -f apps/api/docker-compose.yml up -d postgres
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: buildup
+      POSTGRES_PASSWORD: buildup
+      POSTGRES_DB: buildup
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - buildup_api_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U buildup -d buildup"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  buildup_api_pgdata:
