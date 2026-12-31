@@ -17,6 +17,8 @@ const EnvSchema = z.object({
   AGENT_LEASE_TTL_MS: z.coerce.number().int().positive().default(30_000),
   AGENT_CONCURRENCY: z.coerce.number().int().positive().default(4),
   MAX_TOOL_ITERATIONS: z.coerce.number().int().positive().default(8),
+  SECRETS_ENCRYPTION_KEY: z.string().optional(),
+  ALLOW_PRIVATE_LLM_ENDPOINTS: z.string().optional(),
   NODE_ENV: z.string().default("development"),
 });
 
@@ -31,6 +33,8 @@ export interface AgentWorkerConfig {
   leaseTtlMs: number;
   concurrency: number;
   maxToolIterations: number;
+  secretsEncryptionKey?: string;
+  allowPrivateLlmEndpoints: boolean;
   nodeEnv: string;
 }
 
@@ -73,6 +77,8 @@ export function loadAgentWorkerConfig(): AgentWorkerConfig {
     leaseTtlMs: d.AGENT_LEASE_TTL_MS,
     concurrency: d.AGENT_CONCURRENCY,
     maxToolIterations: d.MAX_TOOL_ITERATIONS,
+    secretsEncryptionKey: d.SECRETS_ENCRYPTION_KEY?.trim() || undefined,
+    allowPrivateLlmEndpoints: d.ALLOW_PRIVATE_LLM_ENDPOINTS === "true",
     nodeEnv: d.NODE_ENV,
   };
 }

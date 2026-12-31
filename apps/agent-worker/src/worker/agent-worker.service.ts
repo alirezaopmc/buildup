@@ -17,7 +17,7 @@ import { Redis } from "ioredis";
 import type { AgentWorkerConfig } from "../config/env.js";
 import { type HistoryMessageRow, RunRepository } from "../db/run-repository.js";
 import { buildAgentGraph, RunCancelledError } from "../graph/agent-graph.js";
-import { createChatModel } from "../llm/model-provider.js";
+import { createChatModelForUser } from "../llm/model-provider.js";
 import { WorkerToolRegistry } from "../tools/registry.js";
 
 function historyToMessages(rows: HistoryMessageRow[]): BaseMessage[] {
@@ -52,7 +52,6 @@ export class AgentWorkerService {
   private readonly workerConnection: Redis;
   private readonly cancelControllers = new Map<string, AbortController>();
   private worker: Worker<AgentRunJobPayload> | null = null;
-  private graph: ReturnType<typeof buildAgentGraph> | null = null;
 
   constructor(private readonly config: AgentWorkerConfig) {
     this.repository = new RunRepository(config.databaseUrl, config.redisUrl);
@@ -65,20 +64,6 @@ export class AgentWorkerService {
 
   async start(): Promise<void> {
     await this.checkpointer.setup();
-    const model = createChatModel(
-      this.config,
-      this.toolRegistry.toOpenAiTools(),
-    );
-    this.graph = buildAgentGraph({
-      repository: this.repository,
-      toolRegistry: this.toolRegistry,
-      model,
-      checkpointer: this.checkpointer,
-      maxToolIterations: this.config.maxToolIterations,
-      getSignal: (runId) =>
-        this.cancelControllers.get(runId)?.signal ??
-        new AbortController().signal,
-    });
 
     this.worker = new Worker<AgentRunJobPayload>(
       QUEUE_NAMES.AGENT_RUNS,
@@ -98,7 +83,7 @@ export class AgentWorkerService {
     });
 
     console.log(
-      `[agent-worker] started (${this.config.workerId}) model=${model.name} queue=${QUEUE_NAMES.AGENT_RUNS} concurrency=${this.config.concurrency}`,
+      `[agent-worker] started (${this.config.workerId}) mode=${this.config.llmMode} queue=${QUEUE_NAMES.AGENT_RUNS} concurrency=${this.config.concurrency}`,
     );
   }
 
@@ -141,9 +126,25 @@ export class AgentWorkerService {
     renewTimer.unref?.();
 
     try {
-      if (!this.graph) {
-        throw new Error("Agent graph not initialized");
-      }
+      const userSettings =
+        this.config.llmMode === "mock"
+          ? null
+          : await this.repository.getUserLlmSettings(leased.user_id);
+      const model = await createChatModelForUser(
+        this.config,
+        userSettings,
+        this.toolRegistry.toOpenAiTools(),
+      );
+      const graph = buildAgentGraph({
+        repository: this.repository,
+        toolRegistry: this.toolRegistry,
+        model,
+        checkpointer: this.checkpointer,
+        maxToolIterations: this.config.maxToolIterations,
+        getSignal: (runId) =>
+          this.cancelControllers.get(runId)?.signal ??
+          new AbortController().signal,
+      });
 
       await this.repository.appendEvent(
         leased.conversation_id,
@@ -159,7 +160,7 @@ export class AgentWorkerService {
         leased.conversation_id,
       );
 
-      await this.graph.invoke(
+      await graph.invoke(
         {
           conversationId: leased.conversation_id,
           runId: leased.id,

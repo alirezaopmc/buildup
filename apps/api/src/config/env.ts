@@ -45,6 +45,8 @@ const EnvSchema = z.object({
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().optional(),
   LLM_MODE: z.enum(["auto", "openai", "mock"]).default("auto"),
+  SECRETS_ENCRYPTION_KEY: z.string().optional(),
+  ALLOW_PRIVATE_LLM_ENDPOINTS: z.string().optional(),
   INTERNAL_WORKER_SECRET: z.string().optional(),
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(500),
   OUTBOX_DISABLED: z.string().optional(),
@@ -71,6 +73,8 @@ export interface AppConfig {
   openaiApiKey?: string;
   openaiModel?: string;
   llmMode: "auto" | "openai" | "mock";
+  secretsEncryptionKey?: string;
+  allowPrivateLlmEndpoints: boolean;
   internalWorkerSecret?: string;
   outboxPollIntervalMs: number;
   outboxDisabled: boolean;
@@ -100,6 +104,10 @@ function loadDotEnvFiles(): void {
 }
 
 let cachedConfig: AppConfig | null = null;
+
+export function resetEnvCache(): void {
+  cachedConfig = null;
+}
 
 export function loadEnv(): AppConfig {
   loadDotEnvFiles();
@@ -153,6 +161,8 @@ export function loadEnv(): AppConfig {
     openaiApiKey: data.OPENAI_API_KEY,
     openaiModel: data.OPENAI_MODEL,
     llmMode: data.LLM_MODE,
+    secretsEncryptionKey: data.SECRETS_ENCRYPTION_KEY?.trim() || undefined,
+    allowPrivateLlmEndpoints: data.ALLOW_PRIVATE_LLM_ENDPOINTS === "true",
     internalWorkerSecret: data.INTERNAL_WORKER_SECRET,
     outboxPollIntervalMs: data.OUTBOX_POLL_INTERVAL_MS,
     outboxDisabled: data.OUTBOX_DISABLED === "true",

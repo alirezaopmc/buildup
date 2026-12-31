@@ -247,6 +247,25 @@ export const outboxEvents = pgTable(
   ],
 );
 
+export const userLlmSettings = pgTable("user_llm_settings", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id")
+    .notNull()
+    .unique()
+    .references(() => users.id, { onDelete: "cascade" }),
+  baseUrl: varchar("base_url", { length: 500 }).notNull(),
+  apiKeyEncrypted: text("api_key_encrypted").notNull(),
+  apiKeyHint: varchar("api_key_hint", { length: 32 }).notNull(),
+  model: varchar("model", { length: 200 }).notNull(),
+  modelsDiscoverySupported: boolean("models_discovery_supported"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type RefreshTokenRow = typeof refreshTokens.$inferSelect;
@@ -257,3 +276,4 @@ export type AgentRunRow = typeof agentRuns.$inferSelect;
 export type ToolExecutionRow = typeof toolExecutions.$inferSelect;
 export type AgentEventRow = typeof agentEvents.$inferSelect;
 export type OutboxEventRow = typeof outboxEvents.$inferSelect;
+export type UserLlmSettingsRow = typeof userLlmSettings.$inferSelect;

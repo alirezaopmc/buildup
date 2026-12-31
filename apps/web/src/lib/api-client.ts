@@ -8,11 +8,15 @@ import type {
   CreatePageRequest,
   DashboardPage,
   DashboardWidgetRecord,
+  DiscoverLlmModelsRequest,
+  DiscoverLlmModelsResponse,
   LoginRequest,
   PinWidgetRequest,
+  SaveUserLlmSettingsRequest,
   SourceManifest,
   SourceSummary,
   UpdateWidgetRequest,
+  UserLlmSettings,
 } from "@buildup/shared";
 
 export interface SourceDocResponse {
@@ -250,6 +254,36 @@ export function runAgent(body: AgentRunRequest): Promise<AgentRunResponse> {
   });
 }
 
+export function getLlmSettings(): Promise<UserLlmSettings> {
+  return apiFetch<UserLlmSettings>("/llm-settings", {
+    method: "GET",
+  });
+}
+
+export function saveLlmSettings(
+  body: SaveUserLlmSettingsRequest,
+): Promise<UserLlmSettings> {
+  return apiFetch<UserLlmSettings>("/llm-settings", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export function deleteLlmSettings(): Promise<{ deleted: true }> {
+  return apiFetch<{ deleted: true }>("/llm-settings", {
+    method: "DELETE",
+  });
+}
+
+export function discoverLlmModels(
+  body: DiscoverLlmModelsRequest,
+): Promise<DiscoverLlmModelsResponse> {
+  return apiFetch<DiscoverLlmModelsResponse>("/llm-settings/discover-models", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
 export const apiClient = {
   login,
   logout,
@@ -267,4 +301,8 @@ export const apiClient = {
   updateWidget,
   deleteWidget,
   runAgent,
+  getLlmSettings,
+  saveLlmSettings,
+  deleteLlmSettings,
+  discoverLlmModels,
 };

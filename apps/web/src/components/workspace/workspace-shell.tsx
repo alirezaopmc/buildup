@@ -27,6 +27,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@manovaspace/ui/experimental";
@@ -34,6 +35,8 @@ import {
   ArrowRightOnRectangleIcon,
   ChartBarIcon,
   ChatBubbleLeftIcon,
+  ChevronUpDownIcon,
+  Cog6ToothIcon,
   GlobeAltIcon,
   HomeIcon,
   MoonIcon,
@@ -41,6 +44,7 @@ import {
   PlusIcon,
   RectangleStackIcon,
   SunIcon,
+  UserIcon,
 } from "@manovaspace/ui/icons";
 import { useLocale, useTranslations } from "next-intl";
 import {
@@ -55,6 +59,7 @@ import { LocaleSwitcher } from "@/components/layout/locale-switcher";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 
 import { CopilotPanel } from "./copilot-panel";
+import { LlmSettingsDialog } from "./llm-settings-dialog";
 import { SourceInspectorView } from "./source-inspector-view";
 import { useWorkspace } from "./workspace-context";
 
@@ -102,6 +107,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const tWs = useTranslations("workspace");
   const tPages = useTranslations("pages");
   const tSources = useTranslations("sources");
+  const tLlm = useTranslations("llmSettings");
   const pathname = usePathname();
   const router = useRouter();
   const { resolvedTheme, setTheme } = useTheme();
@@ -125,6 +131,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const [newPageTitle, setNewPageTitle] = useState("");
   const [creating, setCreating] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
+  const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1024px)");
@@ -320,30 +327,53 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           </div>
         </nav>
 
-        <div className="flex flex-col gap-2 border-t border-border p-3">
-          {user ? (
-            <div className="px-2">
-              <p className="truncate text-xs font-medium text-foreground">
-                {user.displayName}
-              </p>
-              <p
-                dir="ltr"
-                className="truncate text-start text-[11px] text-muted-foreground"
+        <div className="border-t border-border p-3">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                className="w-full justify-between"
               >
-                {user.email}
-              </p>
-            </div>
-          ) : null}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start"
-            onClick={() => void handleLogout()}
-          >
-            <ArrowRightOnRectangleIcon className="size-4" aria-hidden />
-            <span>{tWs("logout")}</span>
-          </Button>
+                <span className="flex min-w-0 items-center gap-2">
+                  <UserIcon className="size-4 shrink-0" aria-hidden />
+                  <span className="truncate">
+                    {user?.displayName ?? tWs("menuLabel")}
+                  </span>
+                </span>
+                <ChevronUpDownIcon className="size-4 shrink-0" aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top">
+              {user ? (
+                <>
+                  <DropdownMenuLabel>
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="truncate text-xs font-medium text-foreground">
+                        {user.displayName}
+                      </span>
+                      <span
+                        dir="ltr"
+                        className="truncate text-start text-[11px] font-normal text-muted-foreground"
+                      >
+                        {user.email}
+                      </span>
+                    </div>
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                </>
+              ) : null}
+              <DropdownMenuItem onClick={() => setLlmSettingsOpen(true)}>
+                <Cog6ToothIcon className="size-4" aria-hidden />
+                <span>{tLlm("menuItem")}</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => void handleLogout()}>
+                <ArrowRightOnRectangleIcon className="size-4" aria-hidden />
+                <span>{tWs("logout")}</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </aside>
 
@@ -381,6 +411,16 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             </Button>
 
             <div className="hidden items-center gap-1.5 sm:flex">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="lg:hidden"
+                aria-label={tLlm("menuItem")}
+                onClick={() => setLlmSettingsOpen(true)}
+              >
+                <Cog6ToothIcon className="size-4" aria-hidden />
+              </Button>
               <LocaleSwitcher locale={locale} />
               <ThemeSwitcher
                 variant="toggle"
@@ -405,6 +445,11 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => setLlmSettingsOpen(true)}>
+                    <Cog6ToothIcon className="size-4" aria-hidden />
+                    <span>{tLlm("menuItem")}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onClick={() =>
                       setTheme(resolvedTheme === "dark" ? "light" : "dark")
@@ -547,6 +592,12 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           </div>
         </SheetContent>
       </Sheet>
+
+      {/* LLM Settings Dialog */}
+      <LlmSettingsDialog
+        open={llmSettingsOpen}
+        onOpenChange={setLlmSettingsOpen}
+      />
 
       {/* Create Page Dialog */}
       <Dialog open={createPageOpen} onOpenChange={setCreatePageOpen}>

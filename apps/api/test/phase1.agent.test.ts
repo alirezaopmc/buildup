@@ -9,7 +9,7 @@ import pg from "pg";
 import "reflect-metadata";
 
 import { AppModule } from "../src/app.module.js";
-import { loadEnv } from "../src/config/env.js";
+import { loadEnv, resetEnvCache } from "../src/config/env.js";
 
 interface SseMessage {
   id: number;
@@ -99,6 +99,7 @@ async function apiJson<T>(
 beforeAll(async () => {
   process.env.LLM_MODE = "mock";
   process.env.OUTBOX_POLL_INTERVAL_MS = "100";
+  resetEnvCache();
   const cfg = loadEnv();
   pool = new pg.Pool({ connectionString: cfg.databaseUrl });
 

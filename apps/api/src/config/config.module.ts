@@ -70,6 +70,14 @@ export class AppConfigService {
     return this.config.llmMode;
   }
 
+  get secretsEncryptionKey(): string | undefined {
+    return this.config.secretsEncryptionKey;
+  }
+
+  get allowPrivateLlmEndpoints(): boolean {
+    return this.config.allowPrivateLlmEndpoints;
+  }
+
   get internalWorkerSecret(): string | undefined {
     return this.config.internalWorkerSecret;
   }

@@ -7,7 +7,10 @@ import {
 } from "@langchain/core/messages";
 import { ChatOpenAI } from "@langchain/openai";
 
+import { decryptSecret } from "../common/crypto.js";
+import { validateExternalBaseUrl } from "../common/url-guard.js";
 import type { AgentWorkerConfig } from "../config/env.js";
+import type { UserLlmSettingsRow } from "../db/run-repository.js";
 import type { ToolBindingDescriptor } from "../tools/registry.js";
 
 export interface AgentChatModel {
@@ -164,44 +167,62 @@ class MockAgentChatModel implements AgentChatModel {
   }
 }
 
-export function createChatModel(
+export async function createChatModelForUser(
   config: AgentWorkerConfig,
+  userSettings: UserLlmSettingsRow | null,
   tools: ToolBindingDescriptor[],
-): AgentChatModel {
-  const hasRealKey =
-    Boolean(config.openaiApiKey) &&
-    config.openaiApiKey !== "your-api-key-here" &&
-    !config.openaiApiKey?.startsWith("change-me");
-
-  const useOpenAi =
-    config.llmMode === "openai" || (config.llmMode === "auto" && hasRealKey);
-
-  if (!useOpenAi) {
+): Promise<AgentChatModel> {
+  if (config.llmMode === "mock") {
     return new MockAgentChatModel();
   }
 
+  if (!userSettings) {
+    throw new Error(
+      "LLM_CONFIG_REQUIRED: User has not configured an OpenAI-compatible LLM API URL, API key, and model.",
+    );
+  }
+
+  if (!config.secretsEncryptionKey) {
+    throw new Error(
+      "SECRETS_ENCRYPTION_KEY is not configured in agent-worker.",
+    );
+  }
+
+  const safeBaseUrl = await validateExternalBaseUrl(userSettings.base_url, {
+    allowPrivate: config.allowPrivateLlmEndpoints,
+  });
+  const apiKey = decryptSecret(
+    userSettings.api_key_encrypted,
+    config.secretsEncryptionKey,
+  );
+
   const baseModel = new ChatOpenAI({
-    model: config.openaiModel,
-    apiKey: config.openaiApiKey,
+    model: userSettings.model,
+    apiKey,
     useResponsesApi: false,
     temperature: 0,
-    configuration: config.openaiBaseUrl
-      ? { baseURL: config.openaiBaseUrl }
-      : undefined,
+    configuration: { baseURL: safeBaseUrl },
   });
 
   const bound = tools.length > 0 ? baseModel.bindTools(tools) : baseModel;
 
   return {
-    name: `openai:${config.openaiModel}`,
+    name: `openai:${userSettings.model}`,
     async invoke(messages, options) {
-      const response = await bound.invoke(messages, {
-        signal: options?.signal,
-      });
-      if (response instanceof AIMessage) {
-        return response;
+      try {
+        const response = await bound.invoke(messages, {
+          signal: options?.signal,
+        });
+        if (response instanceof AIMessage) {
+          return response;
+        }
+        return new AIMessage({ content: getTextContent(response) });
+      } catch (err) {
+        if (err instanceof Error && apiKey && err.message.includes(apiKey)) {
+          throw new Error(err.message.split(apiKey).join("[REDACTED]"));
+        }
+        throw err;
       }
-      return new AIMessage({ content: getTextContent(response) });
     },
   };
 }

@@ -34,6 +34,13 @@ export interface BeginToolResult {
   output: Record<string, unknown> | null;
 }
 
+export interface UserLlmSettingsRow {
+  user_id: string;
+  base_url: string;
+  api_key_encrypted: string;
+  model: string;
+}
+
 export class RunRepository {
   readonly pool: pg.Pool;
   private readonly publisher: Redis;
@@ -49,6 +56,19 @@ export class RunRepository {
       maxRetriesPerRequest: 3,
       enableReadyCheck: true,
     });
+  }
+
+  async getUserLlmSettings(userId: string): Promise<UserLlmSettingsRow | null> {
+    const res = await this.pool.query<UserLlmSettingsRow>(
+      `
+        SELECT user_id, base_url, api_key_encrypted, model
+        FROM user_llm_settings
+        WHERE user_id = $1
+        LIMIT 1
+      `,
+      [userId],
+    );
+    return res.rows[0] ?? null;
   }
 
   async acquireRunLease(

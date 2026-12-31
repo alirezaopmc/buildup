@@ -13,9 +13,11 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  UnprocessableEntityException,
 } from "@nestjs/common";
 import { and, asc, desc, eq } from "drizzle-orm";
 
+import { AppConfigService } from "../config/config.module.js";
 import { DbService } from "../db/db.service.js";
 import {
   agentRuns,
@@ -24,6 +26,7 @@ import {
   type MessageRow,
   messages,
 } from "../db/schema.js";
+import { LlmSettingsService } from "../llm-settings/llm-settings.service.js";
 import { OutboxService } from "../outbox/outbox.service.js";
 
 function isUniqueViolation(err: unknown): boolean {
@@ -62,6 +65,8 @@ export class ConversationsService {
   constructor(
     private readonly dbService: DbService,
     private readonly outboxService: OutboxService,
+    private readonly configService: AppConfigService,
+    private readonly llmSettingsService: LlmSettingsService,
   ) {}
 
   async create(
@@ -178,6 +183,18 @@ export class ConversationsService {
     conversationId: string,
     dto: StartRunRequest,
   ): Promise<StartRunResponse> {
+    if (this.configService.llmMode !== "mock") {
+      const configured =
+        await this.llmSettingsService.hasConfiguredSettings(userId);
+      if (!configured) {
+        throw new UnprocessableEntityException({
+          code: "LLM_CONFIG_REQUIRED",
+          message:
+            "Configure your OpenAI-compatible LLM API URL, API key, and model before starting a run.",
+        });
+      }
+    }
+
     const graphThreadId = `conv:${conversationId}`;
 
     try {

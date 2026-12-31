@@ -15,6 +15,13 @@
       "when": 1798712325264,
       "tag": "0001_agent_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798712791761,
+      "tag": "0002_user_llm_settings",
+      "breakpoints": true
     }
   ]
 }
