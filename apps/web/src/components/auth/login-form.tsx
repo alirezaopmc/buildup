@@ -10,7 +10,11 @@ import {
   Input,
   Spinner,
 } from "@manovaspace/ui";
-import { ChartBarIcon, LockIcon } from "@manovaspace/ui/icons";
+import {
+  AlertTriangleIcon,
+  ChartBarIcon,
+  LockIcon,
+} from "@manovaspace/ui/icons";
 import { useTranslations } from "next-intl";
 import { type FormEvent, useState } from "react";
 
@@ -109,7 +113,7 @@ export function LoginForm() {
         </p>
       </div>
 
-      <section className="w-full rounded-2xl border border-border/70 bg-card p-5 text-card-foreground shadow-sm">
+      <section className="w-full rounded-2xl border border-border/70 bg-card p-5 text-card-foreground shadow-xs">
         <form
           onSubmit={handleSubmit}
           noValidate
@@ -117,8 +121,16 @@ export function LoginForm() {
         >
           {formError ? (
             <Alert variant="destructive">
-              <AlertTitle>{t("errorTitle")}</AlertTitle>
-              <AlertDescription>{formError}</AlertDescription>
+              <div className="flex items-start gap-2.5">
+                <AlertTriangleIcon
+                  className="mt-0.5 size-4 shrink-0"
+                  aria-hidden
+                />
+                <div className="min-w-0 flex-1">
+                  <AlertTitle>{t("errorTitle")}</AlertTitle>
+                  <AlertDescription>{formError}</AlertDescription>
+                </div>
+              </div>
             </Alert>
           ) : null}
 

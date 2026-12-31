@@ -151,7 +151,7 @@ export default function CustomWorkspacePage({
         <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           <Link
             href="/workspace/pages"
-            className="inline-flex min-w-0 items-center gap-1 rounded-md py-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-w-0 items-center gap-1 rounded-md py-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <BackChevron className="size-3.5 shrink-0" aria-hidden />
             <span className="truncate">{tPages("allPages")}</span>

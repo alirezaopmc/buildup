@@ -8,6 +8,7 @@ import {
 import {
   AIMessage,
   type BaseMessage,
+  HumanMessage,
   SystemMessage,
   ToolMessage,
 } from "@langchain/core/messages";
@@ -327,10 +328,40 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
     const hitIterationLimit =
       hasToolCalls && nextIteration >= deps.maxToolIterations;
 
+    let outgoingMessage: AIMessage = response;
+
     if (!hasToolCalls || hitIterationLimit) {
-      const text = hasToolCalls
-        ? `Stopped after reaching the maximum tool iteration limit (${deps.maxToolIterations}). Please review the completed tool steps above or send a follow-up message to continue.`
-        : messageText(response);
+      let text = messageText(response);
+      if (hitIterationLimit) {
+        const fallbackText = `Stopped after reaching the maximum tool iteration limit (${deps.maxToolIterations}). Please review the completed tool steps above or send a follow-up message to continue.`;
+        text = fallbackText;
+        try {
+          const wrapUpResponse = await deps.model.invoke(
+            [
+              ...modelMessages,
+              new HumanMessage(
+                `You have reached the maximum tool iteration limit (${deps.maxToolIterations}) for this turn. Do not call any tools. In the same language as the user's messages, provide a concise final response summarizing what you accomplished and found so far, clearly list any remaining steps that were not completed, and let the user know they can send a follow-up message to continue.`,
+              ),
+            ],
+            { signal },
+          );
+          const wrapUpHasToolCalls =
+            Array.isArray(wrapUpResponse.tool_calls) &&
+            wrapUpResponse.tool_calls.length > 0;
+          const wrapUpText = messageText(wrapUpResponse).trim();
+          if (!wrapUpHasToolCalls && wrapUpText.length > 0) {
+            text = `${wrapUpText}\n\n---\n_Reached the tool iteration limit (${deps.maxToolIterations}) for this turn. Send a follow-up message to continue._`;
+          }
+        } catch (err) {
+          if (signal.aborted || err instanceof RunCancelledError) {
+            throw new RunCancelledError();
+          }
+          // Keep explicit fallbackText if the wrap-up summary call fails.
+        }
+        // Persist a text-only AIMessage without unexecuted tool_calls so
+        // follow-up turns in this checkpoint never fail provider validation.
+        outgoingMessage = new AIMessage({ content: text });
+      }
       const messageId = await deps.repository.saveAssistantMessage(
         state.conversationId,
         state.runId,
@@ -359,9 +390,11 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
     }
 
     return {
-      messages: [response],
+      messages: [outgoingMessage],
       iteration: nextIteration,
-      completedSteps: [`reasoning_${nextIteration}`],
+      completedSteps: hitIterationLimit
+        ? [`reasoning_${nextIteration}`, "iteration_limit_wrap_up"]
+        : [`reasoning_${nextIteration}`],
       status: hasToolCalls && !hitIterationLimit ? "running" : "completed",
     };
   };
@@ -728,6 +761,9 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
   };
 
   const routeAfterReasoning = (state: AgentGraphStateType) => {
+    if (state.iteration >= deps.maxToolIterations) {
+      return END;
+    }
     const lastMessage = state.messages[state.messages.length - 1];
     if (
       lastMessage instanceof AIMessage &&
@@ -741,9 +777,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
       ) {
         return "request_user_input";
       }
-      if (state.iteration < deps.maxToolIterations) {
-        return "execute_tools";
-      }
+      return "execute_tools";
     }
     return END;
   };

@@ -27,7 +27,7 @@ import {
 } from "@/lib/format";
 
 const CHART_COLORS = [
-  "var(--chart-1)",
+  "var(--primary)",
   "var(--chart-2)",
   "var(--chart-3)",
   "var(--chart-4)",
@@ -89,7 +89,7 @@ function ChartTooltip({
                 <span
                   aria-hidden="true"
                   className="size-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: entry.color ?? "var(--chart-1)" }}
+                  style={{ backgroundColor: entry.color ?? "var(--primary)" }}
                 />
                 <span className="truncate">{entry.name}</span>
               </span>
@@ -158,7 +158,7 @@ export function BarChartView({
   const legendItems = series.map((s, idx) => ({
     key: s.key,
     label: s.label,
-    color: CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--chart-1)",
+    color: CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--primary)",
   }));
 
   if (!mounted) {
@@ -214,7 +214,7 @@ export function BarChartView({
                 dataKey={s.key}
                 name={s.label}
                 fill={
-                  CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--chart-1)"
+                  CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--primary)"
                 }
                 radius={[6, 6, 0, 0]}
                 maxBarSize={36}
@@ -242,7 +242,7 @@ export function LineChartView({
   const legendItems = series.map((s, idx) => ({
     key: s.key,
     label: s.label,
-    color: CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--chart-1)",
+    color: CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--primary)",
   }));
 
   if (!mounted) {
@@ -288,7 +288,7 @@ export function LineChartView({
               />
               {series.map((s, idx) => {
                 const color =
-                  CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--chart-1)";
+                  CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--primary)";
                 return (
                   <Area
                     key={s.key}
@@ -334,7 +334,7 @@ export function LineChartView({
               />
               {series.map((s, idx) => {
                 const color =
-                  CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--chart-1)";
+                  CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--primary)";
                 return (
                   <Line
                     key={s.key}
@@ -396,7 +396,7 @@ export function DonutChartView({
                 <Cell
                   key={slice.id}
                   fill={
-                    CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--chart-1)"
+                    CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--primary)"
                   }
                 />
               ))}
@@ -423,7 +423,7 @@ export function DonutChartView({
         {slices.map((slice, idx) => {
           const share = total > 0 ? (slice.value / total) * 100 : 0;
           const color =
-            CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--chart-1)";
+            CHART_COLORS[idx % CHART_COLORS.length] ?? "var(--primary)";
           return (
             <li
               key={slice.id}

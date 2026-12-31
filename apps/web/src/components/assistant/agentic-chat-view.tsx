@@ -11,7 +11,10 @@ import type {
   SourceSummary,
   UserLlmSettings,
 } from "@buildup/shared";
-import { ACTIVE_AGENT_RUN_STATUSES } from "@buildup/shared";
+import {
+  ACTIVE_AGENT_RUN_STATUSES,
+  isDefaultConversationTitle,
+} from "@buildup/shared";
 import {
   Alert,
   AlertDescription,
@@ -27,7 +30,6 @@ import {
   Spinner,
   toast,
 } from "@manovaspace/ui";
-import { Textarea } from "@manovaspace/ui/experimental";
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
@@ -36,6 +38,8 @@ import {
   ChatBubbleLeftIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CpuChipIcon,
   GlobeAltIcon,
   HistoryIcon,
@@ -44,7 +48,6 @@ import {
   RectangleStackIcon,
   TrashIcon,
   WrenchScrewdriverIcon,
-  XMarkIcon,
 } from "@manovaspace/ui/icons";
 import { useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
@@ -78,6 +81,7 @@ import { formatAsOf } from "@/lib/format";
 import { buildSourceConnectPrompt } from "@/lib/source-prompts";
 
 import { InterruptCard } from "./interrupt-card";
+import { MarkdownMessage } from "./markdown-message";
 
 interface LiveToolActivity {
   id: string;
@@ -104,11 +108,11 @@ function isActiveRunStatus(status: AgentRunStatus | null | undefined): boolean {
 
 function getRunStatusBadgeVariant(
   status: AgentRunStatus,
-): "default" | "success" | "warning" | "destructive" | "secondary" | "outline" {
+): "default" | "success" | "warning" | "danger" | "neutral" | "outline" {
   switch (status) {
     case "queued":
     case "resuming":
-      return "secondary";
+      return "neutral";
     case "running":
       return "default";
     case "waiting_for_user":
@@ -119,10 +123,17 @@ function getRunStatusBadgeVariant(
       return "success";
     case "failed":
     case "cancelled":
-      return "destructive";
+      return "danger";
     default:
       return "outline";
   }
+}
+
+function formatConversationTitle(
+  title: string | null | undefined,
+  fallback: string,
+): string {
+  return isDefaultConversationTitle(title) ? fallback : (title as string);
 }
 
 function extractMessageText(message: Message): string {
@@ -171,7 +182,7 @@ function ToolStepsDisclosure({ parts }: { parts: ToolPart[] }) {
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
-        className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
         <WrenchScrewdriverIcon className="size-3.5 shrink-0" aria-hidden />
         <span>{t("stepsCount", { count: parts.length })}</span>
@@ -199,10 +210,10 @@ function ToolStepsDisclosure({ parts }: { parts: ToolPart[] }) {
               <Badge
                 variant={
                   tool.status === "failed"
-                    ? "destructive"
+                    ? "danger"
                     : tool.status === "completed"
                       ? "success"
-                      : "secondary"
+                      : "neutral"
                 }
               >
                 {tool.status}
@@ -271,20 +282,25 @@ function ConversationHistoryList({
           </div>
         ) : error ? (
           <Alert variant="destructive">
-            <AlertTriangleIcon className="size-4" aria-hidden />
-            <AlertDescription>
-              <div className="flex flex-col items-start gap-2">
-                <span>{error}</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  onClick={onRetry}
-                >
-                  {t("common.retry")}
-                </Button>
-              </div>
-            </AlertDescription>
+            <div className="flex items-start gap-2.5">
+              <AlertTriangleIcon
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden
+              />
+              <AlertDescription className="min-w-0 flex-1">
+                <div className="flex flex-col items-start gap-2">
+                  <span>{error}</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={onRetry}
+                  >
+                    {t("common.retry")}
+                  </Button>
+                </div>
+              </AlertDescription>
+            </div>
           </Alert>
         ) : conversations.length === 0 ? (
           <p className="px-2 py-8 text-center text-xs leading-relaxed text-muted-foreground">
@@ -307,7 +323,7 @@ function ConversationHistoryList({
                     type="button"
                     onClick={() => onSelect(conv.id)}
                     aria-current={isSelected ? "true" : undefined}
-                    className="flex min-w-0 flex-1 flex-col gap-0.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-w-0 flex-1 flex-col gap-0.5 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   >
                     <span
                       className={`truncate text-sm ${
@@ -316,7 +332,7 @@ function ConversationHistoryList({
                           : "text-foreground/90"
                       }`}
                     >
-                      {conv.title}
+                      {formatConversationTitle(conv.title, t("newChatTitle"))}
                     </span>
                     <time className="truncate text-[11px] text-muted-foreground tabular-nums">
                       {formatAsOf(conv.updatedAt, locale)}
@@ -356,6 +372,7 @@ export function AgenticChatView() {
   } = useWorkspace();
 
   const SendIcon = isFa ? ArrowLeftIcon : ArrowRightIcon;
+  const ForwardChevronIcon = isFa ? ChevronLeftIcon : ChevronRightIcon;
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -778,6 +795,22 @@ export function AgenticChatView() {
 
         case "CUSTOM": {
           const eventName = envelope.name ?? "";
+          if (eventName === "conversation.updated") {
+            const nextTitle =
+              typeof envelope.value?.title === "string"
+                ? envelope.value.title.trim()
+                : "";
+            if (nextTitle) {
+              setConversations((prev) =>
+                prev.map((item) =>
+                  item.id === envelope.threadId
+                    ? { ...item, title: nextTitle }
+                    : item,
+                ),
+              );
+            }
+            break;
+          }
           if (
             eventName === "interrupt.created" ||
             eventName === "interrupt.resolved" ||
@@ -993,9 +1026,10 @@ export function AgenticChatView() {
       try {
         let conversationId = options?.forceNew ? null : selectedId;
         if (!conversationId) {
-          const created = await createConversation({
-            title: options?.title?.slice(0, 60) || text.slice(0, 60),
-          });
+          const explicitTitle = options?.title?.trim().slice(0, 60);
+          const created = await createConversation(
+            explicitTitle ? { title: explicitTitle } : undefined,
+          );
           setConversations((prev) => [created, ...prev]);
           setSelectedId(created.id);
           conversationId = created.id;
@@ -1013,7 +1047,11 @@ export function AgenticChatView() {
             : {}),
         });
         setComposer("");
+        if (textareaRef.current) {
+          textareaRef.current.style.height = "auto";
+        }
 
+        const explicitTitle = options?.title?.trim().slice(0, 60);
         setConversations((prev) =>
           prev.map((item) =>
             item.id === conversationId
@@ -1021,9 +1059,8 @@ export function AgenticChatView() {
                   ...item,
                   activeRunId: started.runId,
                   title:
-                    item.title === "New conversation" ||
-                    item.title === "گفت‌وگوی جدید"
-                      ? options?.title?.slice(0, 60) || text.slice(0, 60)
+                    explicitTitle && isDefaultConversationTitle(item.title)
+                      ? explicitTitle
                       : item.title,
                 }
               : item,
@@ -1187,6 +1224,10 @@ export function AgenticChatView() {
     messages.length === 0 &&
     !streamingText &&
     pendingInterrupts.length === 0;
+  const needsLlmConfig =
+    Boolean(llmSettings) &&
+    !llmSettings?.configured &&
+    !llmSettings?.serverFallbackConfigured;
 
   return (
     <div className="flex h-full min-h-0 w-full bg-background">
@@ -1198,7 +1239,7 @@ export function AgenticChatView() {
       </Suspense>
 
       {/* Desktop Conversation History Rail */}
-      <aside className="hidden w-72 shrink-0 flex-col border-e border-border/60 bg-background/60 p-3 lg:flex">
+      <aside className="hidden w-72 shrink-0 flex-col border-e border-border/70 bg-background p-3 lg:flex">
         <ConversationHistoryList
           conversations={conversations}
           selectedId={selectedId}
@@ -1216,8 +1257,8 @@ export function AgenticChatView() {
       {/* Main Conversation Pane */}
       <section className="flex min-w-0 flex-1 flex-col">
         {/* Slim Chat Header */}
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2.5 sm:px-5">
-          <div className="flex min-w-0 items-center gap-2">
+        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3 sm:px-5">
+          <div className="flex min-w-0 items-center gap-1.5">
             <Button
               type="button"
               variant="ghost"
@@ -1228,19 +1269,30 @@ export function AgenticChatView() {
             >
               <HistoryIcon className="size-4" aria-hidden />
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="shrink-0 lg:hidden"
-              disabled={creatingConv}
-              aria-label={t("conversations.new")}
-              onClick={() => void handleNewConversation()}
+            {!isEmptyThread ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="shrink-0 lg:hidden"
+                disabled={creatingConv}
+                aria-label={t("conversations.new")}
+                onClick={() => void handleNewConversation()}
+              >
+                <PlusIcon className="size-4" aria-hidden />
+              </Button>
+            ) : null}
+            <h2
+              className={`truncate text-sm ${
+                isEmptyThread
+                  ? "font-medium text-muted-foreground"
+                  : "font-semibold text-foreground"
+              }`}
             >
-              <PlusIcon className="size-4" aria-hidden />
-            </Button>
-            <h2 className="truncate text-sm font-semibold text-foreground">
-              {selectedConversation?.title ?? t("newChatTitle")}
+              {formatConversationTitle(
+                selectedConversation?.title,
+                t("newChatTitle"),
+              )}
             </h2>
             {activeRun ? (
               <Badge variant={getRunStatusBadgeVariant(activeRun.status)}>
@@ -1253,15 +1305,13 @@ export function AgenticChatView() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {llmSettings ? (
-              <Button asChild variant="outline" size="xs">
+            {llmSettings?.configured && llmSettings.model ? (
+              <Button asChild variant="ghost" size="xs">
                 <Link href="/workspace/settings">
                   <CpuChipIcon className="size-3.5" aria-hidden />
-                  {llmSettings.configured && llmSettings.model ? (
-                    <span dir="ltr">{llmSettings.model}</span>
-                  ) : (
-                    <span>{t("configureLlm")}</span>
-                  )}
+                  <span dir="ltr" className="max-w-32 truncate">
+                    {llmSettings.model}
+                  </span>
                 </Link>
               </Button>
             ) : null}
@@ -1269,21 +1319,39 @@ export function AgenticChatView() {
         </header>
 
         {/* Scrollable Message Stream */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
+          <div
+            className={`mx-auto flex w-full max-w-3xl flex-col gap-5 ${
+              isEmptyThread ? "flex-1" : ""
+            }`}
+          >
             {actionError ? (
               <Alert variant="destructive">
-                <AlertTriangleIcon className="size-4" aria-hidden />
-                <AlertTitle>{t("errors.title")}</AlertTitle>
-                <AlertDescription>{actionError}</AlertDescription>
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangleIcon
+                    className="mt-0.5 size-4 shrink-0"
+                    aria-hidden
+                  />
+                  <div className="min-w-0 flex-1">
+                    <AlertTitle>{t("errors.title")}</AlertTitle>
+                    <AlertDescription>{actionError}</AlertDescription>
+                  </div>
+                </div>
               </Alert>
             ) : null}
 
             {streamError ? (
               <Alert variant="destructive">
-                <AlertTriangleIcon className="size-4" aria-hidden />
-                <AlertTitle>{t("errors.streamTitle")}</AlertTitle>
-                <AlertDescription>{streamError}</AlertDescription>
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangleIcon
+                    className="mt-0.5 size-4 shrink-0"
+                    aria-hidden
+                  />
+                  <div className="min-w-0 flex-1">
+                    <AlertTitle>{t("errors.streamTitle")}</AlertTitle>
+                    <AlertDescription>{streamError}</AlertDescription>
+                  </div>
+                </div>
               </Alert>
             ) : null}
 
@@ -1295,56 +1363,43 @@ export function AgenticChatView() {
               </div>
             ) : messagesError ? (
               <Alert variant="destructive">
-                <AlertTriangleIcon className="size-4" aria-hidden />
-                <AlertTitle>{t("errors.title")}</AlertTitle>
-                <AlertDescription>
-                  <div className="flex flex-col items-start gap-2">
-                    <span>{messagesError}</span>
-                    {selectedId ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void refreshMessages(selectedId)}
-                      >
-                        {t("common.retry")}
-                      </Button>
-                    ) : null}
-                  </div>
-                </AlertDescription>
-              </Alert>
-            ) : isEmptyThread ? (
-              <div className="flex flex-col items-center gap-6 py-8 sm:py-14">
-                <div className="flex flex-col items-center gap-3 text-center">
-                  <div className="flex size-12 items-center justify-center rounded-2xl border border-border/70 bg-card text-primary shadow-xs">
-                    <BoltIcon className="size-6" aria-hidden />
-                  </div>
-                  <h3 className="text-xl font-semibold tracking-tight text-foreground">
-                    {t("emptyTitle")}
-                  </h3>
-                  <p className="max-w-lg text-sm leading-relaxed text-muted-foreground">
-                    {t("emptyDescription")}
-                  </p>
-                </div>
-
-                {llmSettings && !llmSettings.configured ? (
-                  <Alert variant="warning" className="w-full max-w-xl">
-                    <AlertTriangleIcon className="size-4" aria-hidden />
-                    <AlertTitle>{t("llmMissingTitle")}</AlertTitle>
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangleIcon
+                    className="mt-0.5 size-4 shrink-0"
+                    aria-hidden
+                  />
+                  <div className="min-w-0 flex-1">
+                    <AlertTitle>{t("errors.title")}</AlertTitle>
                     <AlertDescription>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span>{t("llmMissingDescription")}</span>
-                        <Button asChild size="sm" variant="outline">
-                          <Link href="/workspace/settings">
-                            {t("configureLlm")}
-                          </Link>
-                        </Button>
+                      <div className="flex flex-col items-start gap-2">
+                        <span>{messagesError}</span>
+                        {selectedId ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void refreshMessages(selectedId)}
+                          >
+                            {t("common.retry")}
+                          </Button>
+                        ) : null}
                       </div>
                     </AlertDescription>
-                  </Alert>
-                ) : null}
+                  </div>
+                </div>
+              </Alert>
+            ) : isEmptyThread ? (
+              <div className="my-auto flex flex-col items-center gap-5 py-6">
+                <div className="flex flex-col items-center gap-2.5 text-center">
+                  <div className="flex size-10 items-center justify-center rounded-full bg-primary/10 text-primary">
+                    <BoltIcon className="size-5" aria-hidden />
+                  </div>
+                  <h3 className="text-lg font-semibold tracking-tight text-foreground">
+                    {t("emptyTitle")}
+                  </h3>
+                </div>
 
-                <div className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="flex max-w-md flex-wrap items-center justify-center gap-2">
                   {starterCards.map((card) => {
                     const Icon = card.icon;
                     return (
@@ -1353,18 +1408,13 @@ export function AgenticChatView() {
                         type="button"
                         disabled={sending || runIsActive}
                         onClick={() => void sendPrompt(card.prompt)}
-                        className="flex flex-col items-start gap-1.5 rounded-2xl border border-border/70 bg-card p-3.5 text-start shadow-xs transition-colors hover:border-border hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-card px-3.5 py-2 text-xs font-medium text-foreground shadow-xs transition-colors hover:border-border hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
                       >
-                        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-                          <Icon
-                            className="size-4 shrink-0 text-primary"
-                            aria-hidden
-                          />
-                          <span>{card.title}</span>
-                        </div>
-                        <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                          {card.prompt}
-                        </p>
+                        <Icon
+                          className="size-3.5 shrink-0 text-primary"
+                          aria-hidden
+                        />
+                        <span>{card.title}</span>
                       </button>
                     );
                   })}
@@ -1399,9 +1449,7 @@ export function AgenticChatView() {
                       </div>
                       <div className="min-w-0 flex-1">
                         {text ? (
-                          <div className="text-sm leading-7 whitespace-pre-wrap text-foreground">
-                            {text}
-                          </div>
+                          <MarkdownMessage content={text} />
                         ) : toolParts.length > 0 ? (
                           <p className="text-xs text-muted-foreground">
                             {t("run.toolStep")}
@@ -1451,10 +1499,10 @@ export function AgenticChatView() {
                           <Badge
                             variant={
                               tool.status === "failed"
-                                ? "destructive"
+                                ? "danger"
                                 : tool.status === "completed"
                                   ? "success"
-                                  : "secondary"
+                                  : "neutral"
                             }
                           >
                             {t(`run.toolStatuses.${tool.status}`)}
@@ -1471,8 +1519,8 @@ export function AgenticChatView() {
                     <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-card text-primary">
                       <BoltIcon className="size-3.5" aria-hidden />
                     </div>
-                    <div className="min-w-0 flex-1 text-sm leading-7 whitespace-pre-wrap text-foreground">
-                      {streamingText}
+                    <div className="min-w-0 flex-1">
+                      <MarkdownMessage content={streamingText} />
                     </div>
                   </div>
                 ) : runIsActive && pendingInterrupts.length === 0 ? (
@@ -1553,47 +1601,85 @@ export function AgenticChatView() {
         </div>
 
         {/* Bottom Composer */}
-        <div className="shrink-0 border-t border-border/60 bg-background px-3 py-3 sm:px-6">
+        <div className="shrink-0 bg-background px-3 pt-1.5 pb-3 sm:px-6 sm:pb-4">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+            {needsLlmConfig ? (
+              <Link
+                href="/workspace/settings"
+                className="flex items-center justify-between gap-2 rounded-2xl border border-status-warning/50 bg-status-warning/10 px-3.5 py-2 text-xs text-foreground transition-colors hover:bg-status-warning/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <AlertTriangleIcon
+                    className="size-3.5 shrink-0 text-status-warning"
+                    aria-hidden
+                  />
+                  <span className="truncate font-medium">
+                    {t("llmMissingTitle")}
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 font-medium text-muted-foreground">
+                  <span>{t("configureLlmShort")}</span>
+                  <ForwardChevronIcon className="size-3.5" aria-hidden />
+                </span>
+              </Link>
+            ) : null}
+
             {pendingInterrupts.length > 0 ? (
               <Alert variant="warning">
-                <InformationCircleIcon className="size-4" aria-hidden />
-                <AlertDescription>
-                  {t("interrupts.pendingBanner")}
-                </AlertDescription>
+                <div className="flex items-start gap-2.5">
+                  <InformationCircleIcon
+                    className="mt-0.5 size-4 shrink-0"
+                    aria-hidden
+                  />
+                  <AlertDescription className="min-w-0 flex-1">
+                    {t("interrupts.pendingBanner")}
+                  </AlertDescription>
+                </div>
               </Alert>
             ) : null}
 
             <form
               onSubmit={handleFormSubmit}
-              className="flex items-end gap-2 rounded-2xl border border-border bg-card p-2 shadow-xs transition-colors focus-within:border-ring"
+              className="flex items-end gap-2 rounded-3xl border border-border bg-card py-1.5 ps-4 pe-1.5 shadow-xs transition-colors focus-within:border-ring"
             >
-              <Textarea
+              <textarea
                 ref={textareaRef}
                 value={composer}
                 rows={1}
                 disabled={sending || runIsActive}
                 placeholder={t("composerPlaceholder")}
                 aria-label={t("composerPlaceholder")}
-                className="min-h-10 min-w-0 flex-1 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
+                className="max-h-36 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 max-lg:min-h-11 max-lg:py-2.5"
                 onKeyDown={handleComposerKeyDown}
-                onChange={(event) => setComposer(event.target.value)}
+                onChange={(event) => {
+                  setComposer(event.target.value);
+                  event.currentTarget.style.height = "auto";
+                  event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 144)}px`;
+                }}
               />
 
               {runIsActive ? (
                 <Button
                   type="button"
                   variant="destructive"
-                  size="sm"
+                  size="icon-sm"
                   disabled={cancellingRun}
+                  aria-label={cancellingRun ? t("run.cancelling") : t("stop")}
+                  title={cancellingRun ? t("run.cancelling") : t("stop")}
                   onClick={() => void handleCancelRun()}
                 >
                   {cancellingRun ? (
                     <Spinner size="sm" decorative />
                   ) : (
-                    <XMarkIcon className="size-4" aria-hidden />
+                    <svg
+                      viewBox="0 0 16 16"
+                      fill="currentColor"
+                      className="size-3.5"
+                      aria-hidden="true"
+                    >
+                      <rect x="3" y="3" width="10" height="10" rx="2" />
+                    </svg>
                   )}
-                  <span>{cancellingRun ? t("run.cancelling") : t("stop")}</span>
                 </Button>
               ) : (
                 <Button
@@ -1610,11 +1696,6 @@ export function AgenticChatView() {
                 </Button>
               )}
             </form>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
-              <span>{t("secretSafetyNote")}</span>
-              <span>{t("composerHint")}</span>
-            </div>
           </div>
         </div>
       </section>
@@ -1626,7 +1707,7 @@ export function AgenticChatView() {
           closeLabel={tCommon("close")}
           className="flex w-76 max-w-[85vw] flex-col gap-0 p-0 lg:hidden"
         >
-          <SheetHeader className="border-b border-border/60 px-4 py-3.5">
+          <SheetHeader className="border-b border-border/70 px-4 py-3.5">
             <SheetTitle>{t("historyTitle")}</SheetTitle>
           </SheetHeader>
           <div className="min-h-0 flex-1 p-3">

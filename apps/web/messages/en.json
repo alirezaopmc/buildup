@@ -433,11 +433,12 @@
     "newChatTitle": "New conversation",
     "historyTitle": "Conversations",
     "configureLlm": "Configure LLM",
-    "llmMissingTitle": "Model not configured yet",
+    "configureLlmShort": "Set up",
+    "llmMissingTitle": "No model configured",
     "llmMissingDescription": "Add your OpenAI-compatible API URL, key, and model in Settings before starting a run.",
-    "emptyTitle": "How can I help you today?",
+    "emptyTitle": "How can I help?",
     "emptyDescription": "Ask anything, connect external websites or MCP tools, register dynamic sources, and generate dashboard pages.",
-    "composerPlaceholder": "Ask a question or give the assistant a task...",
+    "composerPlaceholder": "Message...",
     "composerHint": "Enter to send · Shift+Enter for newline",
     "send": "Send",
     "sending": "Sending...",
@@ -453,19 +454,19 @@
     "openCreatedPage": "Open \"{title}\"",
     "starters": {
       "connectSource": {
-        "title": "Connect a source",
+        "title": "Connect source",
         "prompt": "Open a web app, sign in securely when prompted, inspect its data, and register it as a source."
       },
       "inspectSite": {
-        "title": "Inspect a website",
+        "title": "Inspect site",
         "prompt": "Open https://example.com and summarize its main sections and links."
       },
       "buildDashboard": {
-        "title": "Create a dashboard page",
+        "title": "Build dashboard",
         "prompt": "List my connected sources and create a clean overview output page with key metrics."
       },
       "listSources": {
-        "title": "List connected sources",
+        "title": "List sources",
         "prompt": "Show all currently registered data sources and their status."
       }
     },

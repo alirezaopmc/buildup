@@ -1,6 +1,7 @@
 import {
   type AgentRunJobPayload,
   AgentRunJobPayloadSchema,
+  isDefaultConversationTitle,
   PermittedMcpToolSchema,
   QUEUE_NAMES,
   redactRecord,
@@ -25,7 +26,11 @@ import {
   type SourceContextRow,
 } from "../db/run-repository.js";
 import { buildAgentGraph, RunCancelledError } from "../graph/agent-graph.js";
-import { createChatModelForUser } from "../llm/model-provider.js";
+import {
+  createChatModelForUser,
+  fallbackTitleFromMessage,
+  generateConversationTitle,
+} from "../llm/model-provider.js";
 import { createLiveWorkerTools } from "../tools/live-tools.js";
 import {
   type WorkerToolDefinition,
@@ -74,7 +79,7 @@ function buildSystemMessage(
     "10. Check pagination (for example '۱–۲۰ از ۳۶') and inspect ALL pages (or narrow with the exact category/date filter so every matching record fits on screen) before reporting any total or saying something does not exist.",
     "11. Distinguish transaction types and statuses carefully in your response: income/received (دریافتی), expense/paid out (پرداختی), settled (تسویه‌شده), unpaid (پرداخت‌نشده), and reversals (برگشت). Report each relevant category accurately and show verified sums.",
     "12. If you discover a new route or query parameter while answering a follow-up question, update the saved map via workspace.save_source_map.",
-    "13. Always reply concisely in the user's language.",
+    "13. Always reply concisely in the user's language. Use natural localized status labels instead of raw internal enum codes (e.g., avoid appending '(live)'). For a single item, answer cleanly in one sentence or short bullet instead of a table; use compact Markdown tables only when listing 2 or more items across multiple columns.",
   ];
 
   if (sourceContext) {
@@ -133,6 +138,18 @@ function historyToMessages(
     }
   }
   return result;
+}
+
+function extractFirstUserMessageText(rows: HistoryMessageRow[]): string {
+  const firstUserRow = rows.find((row) => row.role === "user");
+  if (!firstUserRow) {
+    return "";
+  }
+  return firstUserRow.content
+    .filter((part) => part.type === "text")
+    .map((part) => (part.type === "text" ? part.text : ""))
+    .join("\n")
+    .trim();
 }
 
 export class AgentWorkerService {
@@ -428,8 +445,10 @@ export class AgentWorkerService {
         configurable: {
           thread_id: leased.graph_thread_id,
         },
-        recursionLimit: Math.max(60, this.config.maxToolIterations * 2 + 20),
+        recursionLimit: Math.max(80, this.config.maxToolIterations * 2 + 24),
       };
+
+      let titlePromise: Promise<void> | null = null;
 
       if (payload.kind === "resume") {
         await graph.invoke(
@@ -450,6 +469,61 @@ export class AgentWorkerService {
         const history = await this.repository.loadConversationHistory(
           leased.conversation_id,
         );
+        const userMessageCount = history.filter(
+          (row) => row.role === "user",
+        ).length;
+        if (userMessageCount === 1) {
+          const currentTitle = await this.repository
+            .getConversationTitle(leased.conversation_id)
+            .catch(() => null);
+          const firstUserText = extractFirstUserMessageText(history);
+          if (firstUserText && isDefaultConversationTitle(currentTitle)) {
+            const titleSignal = AbortSignal.any([
+              abortController.signal,
+              AbortSignal.timeout(15_000),
+            ]);
+            titlePromise = (async () => {
+              let nextTitle: string;
+              try {
+                nextTitle = await generateConversationTitle(
+                  this.config,
+                  userSettings,
+                  firstUserText,
+                  { signal: titleSignal },
+                );
+              } catch (err) {
+                if (abortController.signal.aborted) {
+                  return;
+                }
+                console.warn(
+                  `[agent-worker] title generation failed for conversation=${leased.conversation_id}: ${err instanceof Error ? err.message : String(err)}`,
+                );
+                nextTitle = fallbackTitleFromMessage(firstUserText);
+              }
+              if (abortController.signal.aborted) {
+                return;
+              }
+              const updatedTitle =
+                await this.repository.updateConversationTitleIfDefault(
+                  leased.conversation_id,
+                  nextTitle,
+                );
+              if (updatedTitle) {
+                await this.repository.appendEvent(
+                  leased.conversation_id,
+                  leased.id,
+                  "conversation.updated",
+                  { title: updatedTitle },
+                );
+              }
+            })().catch((err) => {
+              console.warn(
+                `[agent-worker] failed to persist generated title for conversation=${leased.conversation_id}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            });
+          }
+        }
+
         const existingState = await graph
           .getState(threadConfig)
           .catch(() => null);
@@ -488,6 +562,10 @@ export class AgentWorkerService {
           },
           threadConfig,
         );
+      }
+
+      if (titlePromise) {
+        await titlePromise;
       }
 
       if (

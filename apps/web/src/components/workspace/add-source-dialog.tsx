@@ -311,7 +311,7 @@ export function AddSourceDialog({
         </div>
 
         {needsUserPass ? (
-          <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-muted/25 p-3">
+          <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-muted/30 p-3">
             <div className="flex flex-col gap-1.5">
               <Field
                 label={t("form.usernameLabel")}

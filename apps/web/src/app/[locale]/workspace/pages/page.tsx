@@ -153,11 +153,11 @@ export default function WorkspacePagesIndexPage() {
                     </div>
                   </div>
                   {page.isDefault ? (
-                    <Badge variant="secondary">{tWs("tabs.overview")}</Badge>
+                    <Badge variant="neutral">{tWs("tabs.overview")}</Badge>
                   ) : null}
                 </div>
 
-                <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
+                <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-3">
                   <Button asChild variant="outline" size="sm">
                     <Link href={href}>{tPages("openPage")}</Link>
                   </Button>
