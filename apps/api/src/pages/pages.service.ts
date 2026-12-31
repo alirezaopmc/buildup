@@ -12,7 +12,6 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 
-import { FRYTO_SOURCE_ID } from "../sources/packs/fryto/manifest.js";
 import { InMemoryStore } from "../store/in-memory.store.js";
 
 @Injectable()
@@ -32,7 +31,7 @@ export class PagesService {
   }
 
   createPage(input: CreatePageRequest): DashboardPage {
-    if (input.sourceId !== FRYTO_SOURCE_ID) {
+    if (!this.store.hasSource(input.sourceId)) {
       throw new NotFoundException(`Source "${input.sourceId}" not found`);
     }
     const existing = this.store.getPageByIdOrSlug(input.slug);

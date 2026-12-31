@@ -1,6 +1,7 @@
 import {
   CapabilityQueryRequestSchema,
   type CapabilityQueryResponse,
+  CreateDynamicSourceRequestSchema,
   type SourceManifest,
   type SourceSummary,
 } from "@buildup/shared";
@@ -29,6 +30,18 @@ export class SourcesController {
   @Get()
   listSources(): SourceSummary[] {
     return this.sourcesService.listSources();
+  }
+
+  @Post()
+  async registerSource(@Body() body: unknown): Promise<SourceSummary> {
+    const parsed = CreateDynamicSourceRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid dynamic source payload",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.sourcesService.registerSource(parsed.data);
   }
 
   @Get(":id")

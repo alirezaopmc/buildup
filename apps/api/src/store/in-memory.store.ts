@@ -13,6 +13,7 @@ import {
   DashboardPage,
   DashboardWidgetRecord,
   DataMode,
+  SourceSummary,
   WidgetSpec,
   WidgetSpecSchema,
 } from "@buildup/shared";
@@ -27,6 +28,7 @@ import {
   getFrytoTopItems,
 } from "../sources/packs/fryto/adapter.js";
 import {
+  FRYTO_MANIFEST,
   FRYTO_MANIFEST_VERSION,
   FRYTO_SOURCE_ID,
 } from "../sources/packs/fryto/manifest.js";
@@ -112,13 +114,31 @@ export class InMemoryStore {
   private readonly logger = new Logger(InMemoryStore.name);
   private readonly users = new Map<string, StoredUserRecord>();
   private readonly sessions = new Map<string, SessionRecord>();
+  private readonly sources = new Map<string, SourceSummary>();
   private readonly pages = new Map<string, DashboardPage>();
   private readonly threads = new Map<string, StoredAgentThread>();
   private readonly auditLog: ReadAuditLogEntry[] = [];
 
   constructor() {
     this.seedDemoUser();
+    this.seedSources();
     this.seedPages();
+  }
+
+  private seedSources(): void {
+    this.sources.set(FRYTO_SOURCE_ID, {
+      id: FRYTO_MANIFEST.sourceId,
+      packId: FRYTO_MANIFEST.packId,
+      name: FRYTO_MANIFEST.name,
+      baseUrl: FRYTO_MANIFEST.baseUrl,
+      authType: FRYTO_MANIFEST.authType,
+      status: "snapshot_fallback",
+      readOnly: true,
+      manifestVersion: FRYTO_MANIFEST.version,
+      capabilityCount: FRYTO_MANIFEST.capabilities.length,
+      routeCount: FRYTO_MANIFEST.routes.length,
+      lastSyncedAt: getFrytoSnapshotTimestamp(),
+    });
   }
 
   private seedDemoUser(): void {
@@ -143,12 +163,18 @@ export class InMemoryStore {
       );
     }
 
+    const now = new Date().toISOString();
     const user: StoredUserRecord = {
       id: "user-manager-demo",
+      username: "manager",
       email,
       displayName: "مدیر رستوران فرایتو",
       role: "manager",
       locale: "fa",
+      isActive: true,
+      lastLoginAt: null,
+      createdAt: now,
+      updatedAt: now,
       passwordHash: hashPassword(password),
     };
     this.users.set(user.id, user);
@@ -584,10 +610,15 @@ export class InMemoryStore {
   private toPublicUser(user: StoredUserRecord): AuthUser {
     return {
       id: user.id,
+      username: user.username,
       email: user.email,
       displayName: user.displayName,
       role: user.role,
       locale: user.locale,
+      isActive: user.isActive,
+      lastLoginAt: user.lastLoginAt,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
     };
   }
 
@@ -619,6 +650,27 @@ export class InMemoryStore {
 
   deleteSession(token: string): void {
     this.sessions.delete(token);
+  }
+
+  // --- Sources ---
+
+  listSources(): SourceSummary[] {
+    return [...this.sources.values()].map((source) => structuredClone(source));
+  }
+
+  getSource(sourceId: string): SourceSummary | null {
+    const source = this.sources.get(sourceId);
+    return source ? structuredClone(source) : null;
+  }
+
+  hasSource(sourceId: string): boolean {
+    return this.sources.has(sourceId);
+  }
+
+  upsertSource(source: SourceSummary): SourceSummary {
+    const saved = structuredClone(source);
+    this.sources.set(saved.id, saved);
+    return structuredClone(saved);
   }
 
   // --- Dashboard Pages & Widgets ---

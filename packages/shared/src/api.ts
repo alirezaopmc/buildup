@@ -9,20 +9,109 @@ import {
 } from "./domain-pack.js";
 import { WidgetSpecSchema } from "./widget-spec.js";
 
+export const UserRoleSchema = z.enum(["user", "manager", "admin"]);
+export type UserRole = z.infer<typeof UserRoleSchema>;
+
+export const UsernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3)
+  .max(32)
+  .regex(
+    /^[a-z0-9][a-z0-9_.-]{2,31}$/,
+    "Username must start with a letter or digit and contain only lowercase letters, digits, underscores, dots, or hyphens",
+  );
+
+export const PasswordSchema = z
+  .string()
+  .min(8, "Password must be at least 8 characters")
+  .max(128, "Password must be at most 128 characters")
+  .regex(/[a-z]/, "Must contain a lowercase letter")
+  .regex(/[A-Z]/, "Must contain an uppercase letter")
+  .regex(/[0-9]/, "Must contain a digit");
+
 export const AuthUserSchema = z.object({
   id: z.string().min(1),
-  email: z.string().email(),
+  username: z.string().min(1),
   displayName: z.string().min(1),
-  role: z.enum(["manager", "admin"]),
+  email: z.string().email().nullable(),
+  role: UserRoleSchema,
   locale: LocaleSchema.default("fa"),
+  isActive: z.boolean(),
+  lastLoginAt: z.string().nullable(),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
 });
 export type AuthUser = z.infer<typeof AuthUserSchema>;
 
-export const LoginRequestSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
+export const AuthTokensSchema = z.object({
+  tokenType: z.literal("Bearer"),
+  accessToken: z.string().min(1),
+  refreshToken: z.string().min(1),
+  expiresIn: z.number().int().positive(),
 });
+export type AuthTokens = z.infer<typeof AuthTokensSchema>;
+
+export const SignupRequestSchema = z.object({
+  username: UsernameSchema,
+  password: PasswordSchema,
+  displayName: z.string().trim().min(1).max(120).optional(),
+  email: z.string().trim().toLowerCase().email().optional(),
+  locale: LocaleSchema.default("fa"),
+});
+export type SignupRequest = z.infer<typeof SignupRequestSchema>;
+
+export const LoginRequestSchema = z
+  .object({
+    username: z.string().trim().toLowerCase().min(1).max(64).optional(),
+    email: z.string().trim().toLowerCase().email().optional(),
+    password: z.string().min(1).max(128),
+  })
+  .refine((data) => Boolean(data.username || data.email), {
+    message: "Either username or email is required",
+    path: ["username"],
+  });
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
+
+export const RefreshTokenRequestSchema = z.object({
+  refreshToken: z.string().min(1),
+});
+export type RefreshTokenRequest = z.infer<typeof RefreshTokenRequestSchema>;
+
+export const LogoutRequestSchema = z.object({
+  refreshToken: z.string().min(1).optional(),
+});
+export type LogoutRequest = z.infer<typeof LogoutRequestSchema>;
+
+export const ChangePasswordRequestSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  newPassword: PasswordSchema,
+});
+export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>;
+
+export const UpdateProfileRequestSchema = z.object({
+  displayName: z.string().trim().min(1).max(120).optional(),
+  email: z.string().trim().toLowerCase().email().nullable().optional(),
+  locale: LocaleSchema.optional(),
+});
+export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;
+
+export const AuthResponseSchema = z.object({
+  user: AuthUserSchema,
+  tokens: AuthTokensSchema,
+});
+export type AuthResponse = z.infer<typeof AuthResponseSchema>;
+
+export const AuthSessionSchema = z.object({
+  id: z.string().min(1),
+  familyId: z.string().min(1),
+  userAgent: z.string().nullable(),
+  ipAddress: z.string().nullable(),
+  createdAt: z.string().min(1),
+  expiresAt: z.string().min(1),
+});
+export type AuthSession = z.infer<typeof AuthSessionSchema>;
 
 export const SourceSummarySchema = z.object({
   id: z.string().min(1),
@@ -38,6 +127,23 @@ export const SourceSummarySchema = z.object({
   lastSyncedAt: z.string().nullable(),
 });
 export type SourceSummary = z.infer<typeof SourceSummarySchema>;
+
+export const CreateDynamicSourceRequestSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9][a-z0-9_-]{1,63}$/)
+    .optional(),
+  name: LocalizedTextSchema,
+  baseUrl: z.string().url().max(2048),
+  authType: SourceAuthTypeSchema.default("user_pass"),
+  status: SourceStatusSchema.default("live"),
+  packId: z.string().trim().min(1).max(64).default("web-dynamic"),
+});
+export type CreateDynamicSourceRequest = z.infer<
+  typeof CreateDynamicSourceRequestSchema
+>;
 
 export const CapabilityQueryRequestSchema = z.object({
   params: z.record(z.string(), z.unknown()).default({}),
