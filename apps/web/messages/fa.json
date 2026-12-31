@@ -578,6 +578,8 @@
     "errors": {
       "title": "خطا",
       "streamTitle": "خطا در جریان زنده",
+      "runFailedTitle": "خطا در اجرای پرسش",
+      "conversationNotFound": "این گفت‌وگو پیدا نشد.",
       "loadConversations": "بارگذاری گفت‌وگوها ناموفق بود.",
       "loadMessages": "بارگذاری تاریخچه پیام‌ها ناموفق بود.",
       "createConversation": "ایجاد گفت‌وگوی جدید ناموفق بود.",

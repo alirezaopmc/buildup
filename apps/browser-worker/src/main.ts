@@ -2,6 +2,10 @@ import type { Server } from "node:http";
 import os from "node:os";
 import { loadBrowserWorkerConfig } from "./config/env.js";
 import { BrowserSessionManager } from "./runtime/browser-session-manager.js";
+import {
+  WorkerRegistrationClient,
+  type WorkerStatus,
+} from "./runtime/worker-registration.js";
 import { createWorkerHttpServer } from "./server/worker-http-server.js";
 
 function listen(server: Server, host: string, port: number): Promise<void> {
@@ -18,34 +22,6 @@ function closeServer(server: Server): Promise<void> {
   return new Promise((resolve) => {
     server.close(() => resolve());
   });
-}
-
-async function postInternalApi(
-  url: string,
-  secret: string,
-  payload: unknown,
-): Promise<boolean> {
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-worker-secret": secret,
-      },
-      body: JSON.stringify(payload),
-    });
-    if (!response.ok) {
-      console.warn(
-        `[browser-worker] API call failed (${response.status}): ${url}`,
-      );
-      return false;
-    }
-    return true;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.warn(`[browser-worker] API request error (${url}): ${message}`);
-    return false;
-  }
 }
 
 async function main(): Promise<void> {
@@ -71,31 +47,43 @@ async function main(): Promise<void> {
     `[browser-worker] started (${config.workerId}) url=${config.advertiseUrl}`,
   );
 
+  const registrar = config.apiInternalUrl
+    ? new WorkerRegistrationClient({
+        apiInternalUrl: config.apiInternalUrl,
+        internalWorkerSecret: config.internalWorkerSecret,
+        workerId: config.workerId,
+        hostname: os.hostname(),
+        advertiseUrl: config.advertiseUrl,
+        maxSessions: config.maxSessions,
+        getActiveSessions: () => sessionManager.activeSessions,
+      })
+    : null;
+
   let heartbeatTimer: NodeJS.Timeout | null = null;
+  let heartbeatInFlight = false;
   let shuttingDown = false;
 
-  const sendHeartbeat = async (
-    status: "online" | "draining" | "offline",
-  ): Promise<void> => {
-    if (!config.apiInternalUrl) {
+  const sendHeartbeat = async (status: WorkerStatus): Promise<void> => {
+    if (!registrar) {
       return;
     }
-    const heartbeatUrl = `${config.apiInternalUrl}/internal/browser-workers/${encodeURIComponent(config.workerId)}/heartbeat`;
-    await postInternalApi(heartbeatUrl, config.internalWorkerSecret, {
-      status,
-      activeSessions: sessionManager.activeSessions,
-    });
+    if (status === "online") {
+      if (heartbeatInFlight) {
+        return;
+      }
+      heartbeatInFlight = true;
+      try {
+        await registrar.heartbeat("online");
+      } finally {
+        heartbeatInFlight = false;
+      }
+      return;
+    }
+    await registrar.heartbeat(status);
   };
 
-  if (config.apiInternalUrl) {
-    const registerUrl = `${config.apiInternalUrl}/internal/browser-workers/register`;
-    await postInternalApi(registerUrl, config.internalWorkerSecret, {
-      id: config.workerId,
-      hostname: os.hostname(),
-      internalUrl: config.advertiseUrl,
-      maxSessions: config.maxSessions,
-      activeSessions: sessionManager.activeSessions,
-    });
+  if (registrar) {
+    await registrar.register();
 
     heartbeatTimer = setInterval(() => {
       if (!shuttingDown) {
