@@ -37,7 +37,6 @@ import {
   BoltIcon,
   ChatBubbleLeftIcon,
   CheckIcon,
-  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CpuChipIcon,
@@ -92,13 +91,6 @@ interface LiveToolActivity {
 type CreatedOutputItem =
   | { kind: "page"; title: string; slug: string }
   | { kind: "source"; id: string; name: string };
-
-interface ToolPart {
-  type: "tool_activity";
-  toolExecutionId: string;
-  toolName: string;
-  status: string;
-}
 
 const ACTIVE_STATUS_SET = new Set<AgentRunStatus>(ACTIVE_AGENT_RUN_STATUSES);
 
@@ -172,56 +164,52 @@ function PromptQuerySync({
   return null;
 }
 
-function ToolStepsDisclosure({ parts }: { parts: ToolPart[] }) {
-  const t = useTranslations("assistant");
-  const [open, setOpen] = useState(false);
+function latestSavedTool(messages: Message[]) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (!message || message.role === "user") continue;
+    for (let j = message.content.length - 1; j >= 0; j--) {
+      const tool = message.content[j];
+      if (tool?.type === "tool_activity")
+        return { messageId: message.id, tool };
+    }
+  }
+}
+
+function ToolActivity({ name, status }: { name: string; status: string }) {
+  const t = useTranslations("assistant.run.toolStatuses");
+  const failed = status === "failed" || status === "cancelled";
+  const completed = status === "completed";
 
   return (
-    <div className="mt-1.5">
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-expanded={open}
-        className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-      >
-        <WrenchScrewdriverIcon className="size-3.5 shrink-0" aria-hidden />
-        <span>{t("stepsCount", { count: parts.length })}</span>
-        <ChevronDownIcon
-          className={`size-3.5 shrink-0 transition-transform ${
-            open ? "rotate-180" : ""
-          }`}
+    <div role="status" className="flex min-w-0 items-center gap-2 text-xs">
+      {status === "running" ? (
+        <Spinner size="sm" decorative />
+      ) : completed ? (
+        <CheckIcon
+          className="size-3.5 shrink-0 text-status-success"
           aria-hidden
         />
-      </button>
-
-      {open ? (
-        <ul className="mt-1.5 flex flex-col gap-1.5 rounded-xl border border-border/60 bg-muted/30 p-2.5">
-          {parts.map((tool) => (
-            <li
-              key={tool.toolExecutionId}
-              className="flex items-center justify-between gap-2 text-xs"
-            >
-              <span
-                dir="ltr"
-                className="truncate font-mono text-[11px] text-foreground"
-              >
-                {tool.toolName}
-              </span>
-              <Badge
-                variant={
-                  tool.status === "failed"
-                    ? "danger"
-                    : tool.status === "completed"
-                      ? "success"
-                      : "neutral"
-                }
-              >
-                {tool.status}
-              </Badge>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      ) : failed ? (
+        <AlertTriangleIcon
+          className="size-3.5 shrink-0 text-destructive"
+          aria-hidden
+        />
+      ) : (
+        <WrenchScrewdriverIcon className="size-3.5 shrink-0" aria-hidden />
+      )}
+      <span
+        dir="ltr"
+        title={name}
+        className="truncate font-mono text-[11px] text-foreground"
+      >
+        {name}
+      </span>
+      <Badge variant={failed ? "danger" : completed ? "success" : "neutral"}>
+        {status === "running" || status === "completed" || status === "failed"
+          ? t(status)
+          : status}
+      </Badge>
     </div>
   );
 }
@@ -1218,10 +1206,13 @@ export function AgenticChatView() {
     (item) => item.id === selectedId,
   );
   const runIsActive = isActiveRunStatus(activeRun?.status);
+  const liveTool = runIsActive ? liveTools.at(-1) : undefined;
+  const savedTool = useMemo(() => latestSavedTool(messages), [messages]);
   const isEmptyThread =
     !loadingMessages &&
     !messagesError &&
     messages.length === 0 &&
+    !liveTool &&
     !streamingText &&
     pendingInterrupts.length === 0;
   const needsLlmConfig =
@@ -1425,9 +1416,11 @@ export function AgenticChatView() {
                 {messages.map((message) => {
                   const isUser = message.role === "user";
                   const text = extractMessageText(message);
-                  const toolParts = message.content.filter(
-                    (part): part is ToolPart => part.type === "tool_activity",
-                  );
+                  const tool =
+                    !liveTool && savedTool?.messageId === message.id
+                      ? savedTool.tool
+                      : undefined;
+                  if (!text && !tool) return null;
 
                   if (isUser) {
                     return (
@@ -1448,69 +1441,20 @@ export function AgenticChatView() {
                         <BoltIcon className="size-3.5" aria-hidden />
                       </div>
                       <div className="min-w-0 flex-1">
-                        {text ? (
-                          <MarkdownMessage content={text} />
-                        ) : toolParts.length > 0 ? (
-                          <p className="text-xs text-muted-foreground">
-                            {t("run.toolStep")}
-                          </p>
-                        ) : null}
-                        {toolParts.length > 0 ? (
-                          <ToolStepsDisclosure parts={toolParts} />
+                        {text ? <MarkdownMessage content={text} /> : null}
+                        {tool ? (
+                          <ToolActivity
+                            name={tool.toolName}
+                            status={tool.status}
+                          />
                         ) : null}
                       </div>
                     </div>
                   );
                 })}
 
-                {/* Live Tool Execution Progress */}
-                {runIsActive && liveTools.length > 0 ? (
-                  <div className="flex items-start gap-3">
-                    <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-card text-primary">
-                      <WrenchScrewdriverIcon className="size-3.5" aria-hidden />
-                    </div>
-                    <div className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-2xl border border-border/70 bg-muted/30 p-3">
-                      {liveTools.map((tool) => (
-                        <div
-                          key={tool.id}
-                          className="flex items-center justify-between gap-2 text-xs"
-                        >
-                          <div className="flex min-w-0 items-center gap-2">
-                            {tool.status === "running" ? (
-                              <Spinner size="sm" decorative />
-                            ) : tool.status === "completed" ? (
-                              <CheckIcon
-                                className="size-3.5 shrink-0 text-status-success"
-                                aria-hidden
-                              />
-                            ) : (
-                              <AlertTriangleIcon
-                                className="size-3.5 shrink-0 text-destructive"
-                                aria-hidden
-                              />
-                            )}
-                            <span
-                              dir="ltr"
-                              className="truncate font-mono text-[11px] text-foreground"
-                            >
-                              {tool.name}
-                            </span>
-                          </div>
-                          <Badge
-                            variant={
-                              tool.status === "failed"
-                                ? "danger"
-                                : tool.status === "completed"
-                                  ? "success"
-                                  : "neutral"
-                            }
-                          >
-                            {t(`run.toolStatuses.${tool.status}`)}
-                          </Badge>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                {liveTool ? (
+                  <ToolActivity name={liveTool.name} status={liveTool.status} />
                 ) : null}
 
                 {/* Live Streaming Assistant Reply */}
@@ -1523,7 +1467,9 @@ export function AgenticChatView() {
                       <MarkdownMessage content={streamingText} />
                     </div>
                   </div>
-                ) : runIsActive && pendingInterrupts.length === 0 ? (
+                ) : runIsActive &&
+                  liveTool?.status !== "running" &&
+                  pendingInterrupts.length === 0 ? (
                   <div className="flex items-center gap-3">
                     <div className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-card text-primary">
                       <BoltIcon className="size-3.5" aria-hidden />

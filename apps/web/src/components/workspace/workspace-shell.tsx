@@ -89,6 +89,12 @@ function MobileTabLink({
   );
 }
 
+function isPagesPath(pathname: string) {
+  return (
+    pathname === "/workspace/pages" || pathname.startsWith("/workspace/pages/")
+  );
+}
+
 function WorkspaceNavItems({
   pathname,
   locale,
@@ -106,8 +112,7 @@ function WorkspaceNavItems({
     useWorkspace();
 
   const isOverview = pathname === "/workspace";
-  const isPagesRoute =
-    pathname === "/workspace/pages" || pathname.startsWith("/workspace/pages/");
+  const isPagesRoute = isPagesPath(pathname);
   const isSourceRoute = pathname.startsWith("/workspace/sources");
   const isAssistantRoute =
     pathname.startsWith("/workspace/agent") ||
@@ -175,13 +180,15 @@ function WorkspaceNavItems({
         onNavigate={onNavigate}
       />
 
-      <NavMenuLink
-        href="/workspace/agent"
-        label={tAssistant("title")}
-        icon={BoltIcon}
-        active={isAssistantRoute}
-        onNavigate={onNavigate}
-      />
+      {!isPagesRoute && (
+        <NavMenuLink
+          href="/workspace/agent"
+          label={tAssistant("title")}
+          icon={BoltIcon}
+          active={isAssistantRoute}
+          onNavigate={onNavigate}
+        />
+      )}
 
       <NavMenuSection
         label={tWs("tabs.pages")}
@@ -191,14 +198,16 @@ function WorkspaceNavItems({
         items={pageSubItems}
         onNavigate={onNavigate}
         action={
-          <NavMenuSubAction
-            label={tPages("create")}
-            icon={PlusIcon}
-            onClick={() => {
-              onNavigate?.();
-              setCreatePageOpen(true);
-            }}
-          />
+          !isPagesRoute && (
+            <NavMenuSubAction
+              label={tPages("create")}
+              icon={PlusIcon}
+              onClick={() => {
+                onNavigate?.();
+                setCreatePageOpen(true);
+              }}
+            />
+          )
         }
       />
 
@@ -364,46 +373,43 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     };
   }, [activeSource?.status, tWs]);
 
+  const isPagesRoute = isPagesPath(pathname);
   const activeTabId = useMemo(() => {
     if (isAssistantRoute) return "assistant";
-    if (
-      pathname === "/workspace/pages" ||
-      pathname.startsWith("/workspace/pages/")
-    ) {
-      return "pages";
-    }
+    if (isPagesRoute) return "pages";
     if (pathname.startsWith("/workspace/sources")) return "source";
     return "overview";
-  }, [isAssistantRoute, pathname]);
+  }, [isAssistantRoute, isPagesRoute, pathname]);
 
   const tabItems: MobileBottomTabItem[] = useMemo(
-    () => [
-      {
-        id: "overview",
-        href: "/workspace",
-        label: tWs("tabs.overview"),
-        icon: <HomeIcon className="size-5" aria-hidden />,
-      },
-      {
-        id: "pages",
-        href: "/workspace/pages",
-        label: tWs("tabs.pages"),
-        icon: <RectangleStackIcon className="size-5" aria-hidden />,
-      },
-      {
-        id: "assistant",
-        href: "/workspace/agent",
-        label: tWs("tabs.assistant"),
-        icon: <BoltIcon className="size-5" aria-hidden />,
-      },
-      {
-        id: "source",
-        href: "/workspace/sources",
-        label: tWs("tabs.source"),
-        icon: <GlobeAltIcon className="size-5" aria-hidden />,
-      },
-    ],
-    [tWs],
+    () =>
+      [
+        {
+          id: "overview",
+          href: "/workspace",
+          label: tWs("tabs.overview"),
+          icon: <HomeIcon className="size-5" aria-hidden />,
+        },
+        {
+          id: "pages",
+          href: "/workspace/pages",
+          label: tWs("tabs.pages"),
+          icon: <RectangleStackIcon className="size-5" aria-hidden />,
+        },
+        {
+          id: "assistant",
+          href: "/workspace/agent",
+          label: tWs("tabs.assistant"),
+          icon: <BoltIcon className="size-5" aria-hidden />,
+        },
+        {
+          id: "source",
+          href: "/workspace/sources",
+          label: tWs("tabs.source"),
+          icon: <GlobeAltIcon className="size-5" aria-hidden />,
+        },
+      ].filter((item) => !isPagesRoute || item.id !== "assistant"),
+    [isPagesRoute, tWs],
   );
 
   function resetCreatePageModal() {
@@ -552,7 +558,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               </Button>
             )}
 
-            {!isAssistantRoute ? (
+            {!isAssistantRoute && !isPagesRoute ? (
               <Button
                 asChild
                 variant="outline"

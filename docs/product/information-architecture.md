@@ -49,4 +49,5 @@ Routes follow `next-intl` `[locale]` routing with `localePrefix: "as-needed"` an
   - Bottom tabs (`< lg`): all real routes — Overview (`/workspace`), Pages (`/workspace/pages`), Assistant (`/workspace/assistant`), and Source (`/workspace/sources/[sourceId]`).
   - Header controls: Hamburger trigger (`< lg`), page title, active source health badge (opens quick slide-over inspector with full-page link), and Copilot assistant toggle (`lg+`, hidden on `/workspace/assistant*`).
   - Footer (inside drawer and desktop rail): Appearance (`System` / `Light` / `Dark`), Language (`فارسی` / `English`), signed-in user summary, and Sign out.
-- **Docked Copilot side panel (`lg+`):** Optional `380px` companion beside dashboard pages, synced to `?thread=<id>` with a link to open the full conversation at `/workspace/assistant/[threadId]`.
+- **Docked Copilot side panel (`lg+`):** Optional `380px` companion synced to `?thread=<id>` with a link to open the full conversation at `/workspace/assistant/[threadId]`.
+- The [Pages routes](../flows/dashboards/custom-page-and-copilot.md) omit the Assistant section, bottom tab, panel toggle, docked panel and navigation menu's New page action. Page management is available through Edit.

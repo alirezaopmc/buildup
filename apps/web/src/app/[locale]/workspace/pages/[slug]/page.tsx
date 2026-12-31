@@ -13,11 +13,9 @@ import {
 } from "@manovaspace/ui";
 import {
   AlertTriangleIcon,
-  ChatBubbleLeftIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   RectangleStackIcon,
-  SlidersIcon,
   TrashIcon,
 } from "@manovaspace/ui/icons";
 import { useLocale, useTranslations } from "next-intl";
@@ -33,6 +31,8 @@ import { useWorkspace } from "@/components/workspace/workspace-context";
 import { Link, useRouter } from "@/i18n/navigation";
 import { safeDecodePathSegment } from "@/lib/source-prompts";
 
+import { EditModeButton } from "../edit-mode-button";
+
 export default function CustomWorkspacePage({
   params,
 }: {
@@ -44,16 +44,13 @@ export default function CustomWorkspacePage({
   const locale = useLocale() as Locale;
   const router = useRouter();
   const tPages = useTranslations("pages");
-  const tCopilot = useTranslations("copilot");
   const tCommon = useTranslations("common");
 
   const {
     pages,
-    activeManifest,
     loading,
     error,
     refreshWorkspace,
-    openAgentWithPrompt,
     removeCustomPage,
     removeWidgetFromPage,
   } = useWorkspace();
@@ -67,15 +64,6 @@ export default function CustomWorkspacePage({
 
   const page = pages.find((item) => item.slug === decodedSlug) ?? null;
   const BackChevron = locale === "fa" ? ChevronRightIcon : ChevronLeftIcon;
-
-  const starterPrompts: string[] =
-    activeManifest && activeManifest.examplePrompts.length > 0
-      ? activeManifest.examplePrompts.map((item) => item.prompt[locale])
-      : [
-          tCopilot("starterPrompts.spendByProvider"),
-          tCopilot("starterPrompts.weeklyOrders"),
-          tCopilot("starterPrompts.topProducts"),
-        ];
 
   if (loading) {
     return (
@@ -121,12 +109,12 @@ export default function CustomWorkspacePage({
         <AlertTitle>{tPages("errorTitle")}</AlertTitle>
         <AlertDescription>
           <div className="flex flex-col items-start gap-3">
-            <span>{tPages("emptyDescription")}</span>
+            <span>{tPages("notFound")}</span>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => router.replace("/workspace")}
+              onClick={() => router.replace("/workspace/pages")}
             >
               {tPages("backToPages")}
             </Button>
@@ -140,7 +128,7 @@ export default function CustomWorkspacePage({
     if (!page) return;
     const ok = await removeCustomPage(page.id);
     if (ok) {
-      router.replace("/workspace");
+      router.replace("/workspace/pages");
     }
   }
 
@@ -170,18 +158,13 @@ export default function CustomWorkspacePage({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {page.widgets.length > 0 ? (
-            <Button
-              type="button"
-              variant={editMode ? "secondary" : "outline"}
-              size="sm"
-              onClick={() => setEditMode((prev) => !prev)}
-            >
-              <SlidersIcon className="size-3.5" aria-hidden />
-              <span>{editMode ? tCommon("confirm") : tCommon("edit")}</span>
-            </Button>
+          {!page.isDefault || page.widgets.length > 0 ? (
+            <EditModeButton
+              editing={editMode}
+              onToggle={() => setEditMode((prev) => !prev)}
+            />
           ) : null}
-          {!page.isDefault ? (
+          {editMode && !page.isDefault ? (
             <Button
               type="button"
               variant="ghost"
@@ -201,23 +184,8 @@ export default function CustomWorkspacePage({
         <div className="flex flex-col items-center gap-4 rounded-2xl border border-dashed border-border px-4 py-10">
           <EmptyState
             icon={<RectangleStackIcon className="size-6" aria-hidden />}
-            title={tCopilot("emptyTitle")}
-            description={tCopilot("emptyDescription")}
+            title={tPages("noWidgets")}
           />
-          <div className="flex flex-wrap justify-center gap-2">
-            {starterPrompts.map((prompt) => (
-              <Button
-                key={prompt}
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => openAgentWithPrompt(prompt)}
-              >
-                <ChatBubbleLeftIcon className="size-3.5" aria-hidden />
-                <span>{prompt}</span>
-              </Button>
-            ))}
-          </div>
         </div>
       ) : (
         <WidgetGrid>
