@@ -1,7 +1,9 @@
 import {
   type AgentRunJobPayload,
   AgentRunJobPayloadSchema,
+  PermittedMcpToolSchema,
   QUEUE_NAMES,
+  redactRecord,
   runCancelChannel,
 } from "@buildup/shared";
 import {
@@ -14,12 +16,16 @@ import { Command } from "@langchain/langgraph";
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import { type Job, Worker } from "bullmq";
 import { Redis } from "ioredis";
+import { z } from "zod";
 
 import type { AgentWorkerConfig } from "../config/env.js";
 import { type HistoryMessageRow, RunRepository } from "../db/run-repository.js";
 import { buildAgentGraph, RunCancelledError } from "../graph/agent-graph.js";
 import { createChatModelForUser } from "../llm/model-provider.js";
-import { WorkerToolRegistry } from "../tools/registry.js";
+import {
+  type WorkerToolDefinition,
+  WorkerToolRegistry,
+} from "../tools/registry.js";
 
 function historyToMessages(rows: HistoryMessageRow[]): BaseMessage[] {
   const result: BaseMessage[] = [
@@ -88,6 +94,104 @@ export class AgentWorkerService {
     );
   }
 
+  private async loadUserMcpRegistry(
+    userId: string,
+  ): Promise<WorkerToolRegistry> {
+    const apiInternalUrl = this.config.apiInternalUrl;
+    const internalWorkerSecret = this.config.internalWorkerSecret;
+    if (!apiInternalUrl || !internalWorkerSecret) {
+      return this.toolRegistry;
+    }
+
+    try {
+      const response = await fetch(
+        `${apiInternalUrl}/internal/mcp/users/${encodeURIComponent(userId)}/tools`,
+        {
+          method: "GET",
+          headers: {
+            "x-worker-secret": internalWorkerSecret,
+          },
+          signal: AbortSignal.timeout(5_000),
+        },
+      );
+      if (!response.ok) {
+        console.warn(
+          `[agent-worker] failed to load MCP tools for user=${userId} status=${response.status}`,
+        );
+        return this.toolRegistry;
+      }
+
+      const body: unknown = await response.json();
+      const rawItems = Array.isArray(body)
+        ? body
+        : body &&
+            typeof body === "object" &&
+            "tools" in body &&
+            Array.isArray((body as { tools: unknown }).tools)
+          ? (body as { tools: unknown[] }).tools
+          : [];
+      const parsed = z.array(PermittedMcpToolSchema).safeParse(rawItems);
+      if (!parsed.success) {
+        console.warn(
+          `[agent-worker] invalid MCP tool catalog payload for user=${userId}`,
+        );
+        return this.toolRegistry;
+      }
+      if (parsed.data.length === 0) {
+        return this.toolRegistry;
+      }
+
+      const mcpToolDefs: WorkerToolDefinition[] = parsed.data.map((tool) => ({
+        id: tool.fullName,
+        name: tool.fullName,
+        description: `[Untrusted MCP tool from ${tool.serverSlug}] ${tool.description}`,
+        source: "mcp",
+        tier: tool.requireApproval ? "sensitive" : "read",
+        timeoutMs: 15_000,
+        inputSchema: z.record(z.string(), z.unknown()),
+        execute: async (input, ctx) => {
+          const invokeResponse = await fetch(
+            `${apiInternalUrl}/internal/mcp/users/${encodeURIComponent(ctx.userId)}/invoke`,
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-worker-secret": internalWorkerSecret,
+              },
+              body: JSON.stringify({
+                serverSlugOrId: tool.serverId,
+                toolName: tool.toolName,
+                args: input,
+              }),
+              signal: ctx.signal,
+            },
+          );
+          if (!invokeResponse.ok) {
+            throw new Error(
+              `MCP tool invocation failed with HTTP ${invokeResponse.status}`,
+            );
+          }
+          const payload: unknown = await invokeResponse.json();
+          const record =
+            typeof payload === "object" &&
+            payload !== null &&
+            !Array.isArray(payload)
+              ? (payload as Record<string, unknown>)
+              : { value: payload };
+          return redactRecord(record);
+        },
+      }));
+
+      return this.toolRegistry.cloneWithExtraTools(mcpToolDefs);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[agent-worker] could not load MCP tools for user=${userId}: ${message}`,
+      );
+      return this.toolRegistry;
+    }
+  }
+
   async handleJob(rawPayload: AgentRunJobPayload): Promise<void> {
     const payload = AgentRunJobPayloadSchema.parse(rawPayload);
 
@@ -144,13 +248,14 @@ export class AgentWorkerService {
         this.config.llmMode === "mock"
           ? null
           : await this.repository.getUserLlmSettings(leased.user_id);
+      const runRegistry = await this.loadUserMcpRegistry(leased.user_id);
       const model = await createChatModelForUser(this.config, userSettings, [
-        ...this.toolRegistry.toOpenAiTools(),
-        ...this.toolRegistry.toInterruptOpenAiTools(),
+        ...runRegistry.toOpenAiTools(),
+        ...runRegistry.toInterruptOpenAiTools(),
       ]);
       const graph = buildAgentGraph({
         repository: this.repository,
-        toolRegistry: this.toolRegistry,
+        toolRegistry: runRegistry,
         model,
         checkpointer: this.checkpointer,
         maxToolIterations: this.config.maxToolIterations,

@@ -1,5 +1,6 @@
 import type {
   InterruptInputSchemaSpec,
+  McpDiscoveredTool,
   MessageContentPart,
   StartRunOptions,
 } from "@buildup/shared";
@@ -452,6 +453,119 @@ export const agentInterrupts = pgTable(
   ],
 );
 
+// --- Phase 6: MCP & Tool Permissions ---
+
+export const mcpServers = pgTable(
+  "mcp_servers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: varchar("name", { length: 160 }).notNull(),
+    slug: varchar("slug", { length: 64 }).notNull().unique(),
+    description: text("description"),
+    scope: varchar("scope", { length: 16 }).notNull().default("user"),
+    ownerUserId: uuid("owner_user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    transport: varchar("transport", { length: 24 })
+      .notNull()
+      .default("streamable_http"),
+    url: varchar("url", { length: 500 }).notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    allowedTools: jsonb("allowed_tools").$type<string[] | null>(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("mcp_servers_scope_owner_idx").on(table.scope, table.ownerUserId),
+  ],
+);
+
+export const mcpConnections = pgTable(
+  "mcp_connections",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => mcpServers.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    status: varchar("status", { length: 24 }).notNull().default("disconnected"),
+    discoveredTools: jsonb("discovered_tools")
+      .$type<McpDiscoveredTool[]>()
+      .notNull()
+      .default([]),
+    lastHealthCheckAt: timestamp("last_health_check_at", {
+      withTimezone: true,
+    }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("mcp_connections_server_user_idx").on(
+      table.serverId,
+      table.userId,
+    ),
+    index("mcp_connections_user_idx").on(table.userId),
+  ],
+);
+
+export const mcpCredentials = pgTable("mcp_credentials", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  connectionId: uuid("connection_id")
+    .notNull()
+    .unique()
+    .references(() => mcpConnections.id, { onDelete: "cascade" }),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  authHeaderName: varchar("auth_header_name", { length: 100 })
+    .notNull()
+    .default("Authorization"),
+  encryptedToken: text("encrypted_token").notNull(),
+  tokenHint: varchar("token_hint", { length: 32 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const toolPermissions = pgTable(
+  "tool_permissions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    toolPattern: varchar("tool_pattern", { length: 160 }).notNull(),
+    allowed: boolean("allowed").notNull().default(true),
+    requireApproval: boolean("require_approval").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("tool_permissions_user_pattern_idx").on(
+      table.userId,
+      table.toolPattern,
+    ),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type RefreshTokenRow = typeof refreshTokens.$inferSelect;
@@ -469,3 +583,7 @@ export type BrowserControlLeaseRow = typeof browserControlLeases.$inferSelect;
 export type BrowserActionRow = typeof browserActions.$inferSelect;
 export type BrowserArtifactRow = typeof browserArtifacts.$inferSelect;
 export type AgentInterruptRow = typeof agentInterrupts.$inferSelect;
+export type McpServerRow = typeof mcpServers.$inferSelect;
+export type McpConnectionRow = typeof mcpConnections.$inferSelect;
+export type McpCredentialRow = typeof mcpCredentials.$inferSelect;
+export type ToolPermissionRow = typeof toolPermissions.$inferSelect;

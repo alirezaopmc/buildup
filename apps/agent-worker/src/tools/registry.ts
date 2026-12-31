@@ -225,6 +225,17 @@ export class WorkerToolRegistry {
     this.tools.set(definition.name, definition as WorkerToolDefinition);
   }
 
+  cloneWithExtraTools(extraTools: WorkerToolDefinition[]): WorkerToolRegistry {
+    const clone = new WorkerToolRegistry(this.repository);
+    for (const tool of this.tools.values()) {
+      clone.register(tool);
+    }
+    for (const tool of extraTools) {
+      clone.register(tool);
+    }
+    return clone;
+  }
+
   list(): WorkerToolDefinition[] {
     return [...this.tools.values()];
   }

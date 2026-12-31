@@ -19,6 +19,8 @@ const EnvSchema = z.object({
   MAX_TOOL_ITERATIONS: z.coerce.number().int().positive().default(8),
   SECRETS_ENCRYPTION_KEY: z.string().optional(),
   ALLOW_PRIVATE_LLM_ENDPOINTS: z.string().optional(),
+  API_INTERNAL_URL: z.string().optional(),
+  INTERNAL_WORKER_SECRET: z.string().optional(),
   NODE_ENV: z.string().default("development"),
 });
 
@@ -35,7 +37,33 @@ export interface AgentWorkerConfig {
   maxToolIterations: number;
   secretsEncryptionKey?: string;
   allowPrivateLlmEndpoints: boolean;
+  apiInternalUrl?: string;
+  internalWorkerSecret?: string;
   nodeEnv: string;
+}
+
+function normalizeHttpUrl(
+  raw: string | undefined,
+  fieldName: string,
+): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      `Invalid agent-worker configuration: ${fieldName} must be a valid URL`,
+    );
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `Invalid agent-worker configuration: ${fieldName} must use http or https`,
+    );
+  }
+  return parsed.toString().replace(/\/+$/, "");
 }
 
 function loadDotEnvFiles(): void {
@@ -79,6 +107,8 @@ export function loadAgentWorkerConfig(): AgentWorkerConfig {
     maxToolIterations: d.MAX_TOOL_ITERATIONS,
     secretsEncryptionKey: d.SECRETS_ENCRYPTION_KEY?.trim() || undefined,
     allowPrivateLlmEndpoints: d.ALLOW_PRIVATE_LLM_ENDPOINTS === "true",
+    apiInternalUrl: normalizeHttpUrl(d.API_INTERNAL_URL, "API_INTERNAL_URL"),
+    internalWorkerSecret: d.INTERNAL_WORKER_SECRET?.trim() || undefined,
     nodeEnv: d.NODE_ENV,
   };
 }

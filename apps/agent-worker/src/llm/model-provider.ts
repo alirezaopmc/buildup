@@ -126,11 +126,28 @@ class MockAgentChatModel implements AgentChatModel {
     const otpMatch = /\[otp:([0-9a-f-]+):([^:\]]+):([^\]]+)\]/i.exec(prompt);
     const credMatch =
       /\[cred:([0-9a-f-]+):([^:\]]+):([^:\]]+):([^\]]+)\]/i.exec(prompt);
+    const mcpMatch = /\[mcp:([a-z0-9_-]+):([a-z0-9_.-]+)\]/i.exec(prompt);
     const hasInterruptTrigger =
       hasAskTrigger ||
       hasApproveTrigger ||
       Boolean(otpMatch) ||
       Boolean(credMatch);
+
+    if (mcpMatch?.[1] && mcpMatch?.[2]) {
+      const mcpToolName = `mcp.${mcpMatch[1].toLowerCase()}.${mcpMatch[2]}`;
+      if (!calledNames.has(mcpToolName)) {
+        return new AIMessage({
+          content: "",
+          tool_calls: [
+            {
+              id: `call_mcp_${randomUUID().slice(0, 8)}`,
+              name: mcpToolName,
+              args: {},
+            },
+          ],
+        });
+      }
+    }
 
     if (hasAskTrigger && !calledNames.has("user.ask_question")) {
       return new AIMessage({
@@ -216,7 +233,7 @@ class MockAgentChatModel implements AgentChatModel {
       });
     }
 
-    if (!hasInterruptTrigger) {
+    if (!hasInterruptTrigger && !mcpMatch) {
       const calc = parseSimpleCalculation(prompt);
       const wantsCalc =
         Boolean(calc) || /\b(calc|calculate|sum)\b/i.test(lower);

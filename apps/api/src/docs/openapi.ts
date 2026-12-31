@@ -50,6 +50,7 @@ export function setupApiDocs(app: INestApplication): void {
       "Interrupts",
       "Durable human-in-the-loop interrupts and zero-LLM secret delivery",
     )
+    .addTag("MCP", "User-scoped MCP server registration and tool permissions")
     .addTag(
       "Internal",
       "Internal worker-to-API endpoints protected by x-worker-secret",

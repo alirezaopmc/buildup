@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DEFAULT_API_PREFIX } from "@buildup/shared";
 import { Logger } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
@@ -7,6 +8,10 @@ import "reflect-metadata";
 import { AppModule } from "./app.module.js";
 import { loadEnv } from "./config/env.js";
 import { setupApiDocs } from "./docs/openapi.js";
+
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+const TRACEPARENT_PATTERN =
+  /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
 
 const DEFAULT_CORS_ORIGINS = [
   "http://127.0.0.1:10075",
@@ -34,7 +39,23 @@ async function bootstrap() {
   expressApp.disable("x-powered-by");
   expressApp.set("trust proxy", 1);
 
-  app.use((_req: Request, res: Response, next: NextFunction) => {
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const incomingRequestId = req.headers["x-request-id"];
+    const requestId =
+      typeof incomingRequestId === "string" &&
+      REQUEST_ID_PATTERN.test(incomingRequestId.trim())
+        ? incomingRequestId.trim()
+        : randomUUID();
+    res.setHeader("x-request-id", requestId);
+
+    const incomingTraceparent = req.headers.traceparent;
+    if (
+      typeof incomingTraceparent === "string" &&
+      TRACEPARENT_PATTERN.test(incomingTraceparent.trim())
+    ) {
+      res.setHeader("traceparent", incomingTraceparent.trim());
+    }
+
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -47,7 +68,13 @@ async function bootstrap() {
   app.enableCors({
     origin: parseCorsOrigins(process.env.CORS_ORIGINS),
     credentials: true,
-    allowedHeaders: ["Content-Type", "Authorization", "Last-Event-ID"],
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+      "Last-Event-ID",
+      "x-request-id",
+      "traceparent",
+    ],
   });
 
   const host = process.env.API_HOST ?? "127.0.0.1";

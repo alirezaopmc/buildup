@@ -137,6 +137,18 @@ export class AppConfigService {
   get outboxDisabled(): boolean {
     return this.config.outboxDisabled;
   }
+
+  get allowPrivateMcpUrls(): boolean {
+    return this.config.allowPrivateMcpUrls;
+  }
+
+  get maintenanceIntervalMs(): number {
+    return this.config.maintenanceIntervalMs;
+  }
+
+  get maintenanceDisabled(): boolean {
+    return this.config.maintenanceDisabled;
+  }
 }
 
 @Global()

@@ -73,6 +73,9 @@ const EnvSchema = z.object({
   ALLOW_PRIVATE_BROWSER_URLS: z.string().optional(),
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(500),
   OUTBOX_DISABLED: z.string().optional(),
+  ALLOW_PRIVATE_MCP_URLS: z.string().optional(),
+  MAINTENANCE_INTERVAL_MS: z.coerce.number().int().positive().default(60_000),
+  MAINTENANCE_DISABLED: z.string().optional(),
   DEMO_MANAGER_USERNAME: z.string().optional(),
   DEMO_MANAGER_EMAIL: z.string().optional(),
   DEMO_MANAGER_PASSWORD: z.string().optional(),
@@ -113,6 +116,9 @@ export interface AppConfig {
   allowPrivateBrowserUrls: boolean;
   outboxPollIntervalMs: number;
   outboxDisabled: boolean;
+  allowPrivateMcpUrls: boolean;
+  maintenanceIntervalMs: number;
+  maintenanceDisabled: boolean;
   demoManagerUsername?: string;
   demoManagerEmail?: string;
   demoManagerPassword?: string;
@@ -237,6 +243,9 @@ export function loadEnv(): AppConfig {
     allowPrivateBrowserUrls: data.ALLOW_PRIVATE_BROWSER_URLS === "true",
     outboxPollIntervalMs: data.OUTBOX_POLL_INTERVAL_MS,
     outboxDisabled: data.OUTBOX_DISABLED === "true",
+    allowPrivateMcpUrls: data.ALLOW_PRIVATE_MCP_URLS === "true",
+    maintenanceIntervalMs: data.MAINTENANCE_INTERVAL_MS,
+    maintenanceDisabled: data.MAINTENANCE_DISABLED === "true",
     demoManagerUsername: data.DEMO_MANAGER_USERNAME,
     demoManagerEmail: data.DEMO_MANAGER_EMAIL,
     demoManagerPassword: data.DEMO_MANAGER_PASSWORD,
