@@ -1,8 +1,8 @@
-# Buildup dev server on buildup.demo.manova.space (port 10075, `bun run dev`).
+# Buildup dev server on buildup.demo.manova.space
+# Web: port 10075 (`bun run dev:web`), API: port 10076 (`bun run dev:api` with API_HOST=172.18.0.1).
 # Wildcard DNS *.demo.manova.space resolves to the Manova dev VPS.
-# Deploy this snippet to Caddy's conf.d directory and allow the Caddy Docker
-# bridge interface to reach TCP 10075 on the host.
-# Follow-up: register port 10075 in ports.yaml, persist the bridge firewall rule,
+# Caddy routes /api/* directly to NestJS for unbuffered SSE streaming and same-origin cookies.
+# Follow-up: register ports 10075/10076 in ports.yaml, persist the bridge firewall rule,
 # and move this file into the infra repo's caddy/ directory.
 buildup.demo.manova.space {
 	tls {
@@ -11,5 +11,13 @@ buildup.demo.manova.space {
 
 	header X-Robots-Tag "noindex, nofollow"
 
-	reverse_proxy host.docker.internal:10075
+	handle /api/* {
+		reverse_proxy host.docker.internal:10076 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy host.docker.internal:10075
+	}
 }
