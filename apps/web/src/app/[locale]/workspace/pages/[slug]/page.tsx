@@ -8,12 +8,14 @@ import {
   Button,
   ConfirmDialog,
   EmptyState,
+  persianizeDigits,
   Skeleton,
 } from "@manovaspace/ui";
-import { SelectablePill } from "@manovaspace/ui/experimental";
 import {
+  AlertTriangleIcon,
   ChatBubbleLeftIcon,
-  PlusIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   RectangleStackIcon,
   SlidersIcon,
   TrashIcon,
@@ -23,7 +25,7 @@ import { use, useState } from "react";
 
 import { WidgetGrid, WidgetRenderer } from "@/components/widgets";
 import { useWorkspace } from "@/components/workspace/workspace-context";
-import { useRouter } from "@/i18n/navigation";
+import { Link, useRouter } from "@/i18n/navigation";
 
 export default function CustomWorkspacePage({
   params,
@@ -43,7 +45,8 @@ export default function CustomWorkspacePage({
     pages,
     activeManifest,
     loading,
-    setCreatePageOpen,
+    error,
+    refreshWorkspace,
     openCopilotWithPrompt,
     removeCustomPage,
     removeWidgetFromPage,
@@ -53,6 +56,7 @@ export default function CustomWorkspacePage({
   const [editMode, setEditMode] = useState(false);
 
   const page = pages.find((item) => item.slug === decodedSlug) ?? null;
+  const BackChevron = locale === "fa" ? ChevronRightIcon : ChevronLeftIcon;
 
   const starterPrompts: string[] =
     activeManifest && activeManifest.examplePrompts.length > 0
@@ -65,10 +69,35 @@ export default function CustomWorkspacePage({
 
   if (loading) {
     return (
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-9 w-full" />
-        <Skeleton className="h-64 w-full" />
+      <div className="flex flex-col gap-3 sm:gap-4">
+        <Skeleton className="h-8 w-full rounded-xl" />
+        <div className="grid grid-cols-12 gap-3 sm:gap-4">
+          <Skeleton className="col-span-12 h-64 rounded-2xl lg:col-span-6" />
+          <Skeleton className="col-span-12 h-64 rounded-2xl lg:col-span-6" />
+        </div>
       </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <Alert variant="destructive">
+        <AlertTriangleIcon className="size-4" aria-hidden />
+        <AlertTitle>{tCommon("error")}</AlertTitle>
+        <AlertDescription>
+          <div className="flex flex-col items-start gap-3">
+            <span>{error}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void refreshWorkspace()}
+            >
+              {tCommon("retry")}
+            </Button>
+          </div>
+        </AlertDescription>
+      </Alert>
     );
   }
 
@@ -102,66 +131,42 @@ export default function CustomWorkspacePage({
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* Mobile-first horizontal page switcher strip */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {pages.map((item) => (
-          <SelectablePill
-            key={item.id}
-            selected={item.id === page.id}
-            onClick={() =>
-              router.push(
-                item.isDefault ? "/workspace" : `/workspace/pages/${item.slug}`,
-              )
-            }
-            className="shrink-0"
+    <div className="flex flex-col gap-3 sm:gap-4">
+      {/* Slim single-line context & actions bar (mirrors /workspace) */}
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+          <Link
+            href="/workspace/pages"
+            className="inline-flex min-w-0 items-center gap-1 rounded-md py-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {item.title}
-          </SelectablePill>
-        ))}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="shrink-0"
-          onClick={() => setCreatePageOpen(true)}
-        >
-          <PlusIcon className="size-4" aria-hidden />
-          <span>{tPages("create")}</span>
-        </Button>
-      </div>
-
-      {/* Page Header Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h2 className="truncate text-lg font-semibold text-foreground">
-            {page.title}
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            {tPages("widgetCount", { count: page.widgets.length })}
-          </p>
+            <BackChevron className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate">{tPages("allPages")}</span>
+          </Link>
+          <span aria-hidden="true" className="text-border">
+            ·
+          </span>
+          <span className="shrink-0 tabular-nums">
+            {tPages("widgetCount", {
+              count:
+                locale === "fa"
+                  ? persianizeDigits(page.widgets.length)
+                  : page.widgets.length,
+            })}
+          </span>
         </div>
-        <div className="flex items-center gap-1.5">
+
+        <div className="flex shrink-0 items-center gap-1.5">
           {page.widgets.length > 0 ? (
             <Button
               type="button"
-              variant={editMode ? "secondary" : "ghost"}
-              size="icon-sm"
-              aria-label={tCommon("edit")}
+              variant={editMode ? "secondary" : "outline"}
+              size="sm"
               onClick={() => setEditMode((prev) => !prev)}
             >
-              <SlidersIcon className="size-4" aria-hidden />
+              <SlidersIcon className="size-3.5" aria-hidden />
+              <span>{editMode ? tCommon("confirm") : tCommon("edit")}</span>
             </Button>
           ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => openCopilotWithPrompt()}
-          >
-            <ChatBubbleLeftIcon className="size-4" aria-hidden />
-            <span>{tCopilot("title")}</span>
-          </Button>
           {!page.isDefault ? (
             <Button
               type="button"

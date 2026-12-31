@@ -61,6 +61,7 @@ export function formatCompactMetric(
   value: number,
   unit: WidgetUnit,
   locale: Locale,
+  includeUnit = true,
 ): string {
   if (!Number.isFinite(value)) {
     return locale === "fa" ? "—" : "-";
@@ -103,9 +104,9 @@ export function formatCompactMetric(
 
   switch (unit) {
     case "TOMAN":
-      return `${compact} T`;
+      return includeUnit ? `${compact} T` : compact;
     case "RIAL":
-      return `${compact} IRR`;
+      return includeUnit ? `${compact} IRR` : compact;
     case "PERCENT":
       return `${formatNumber(value, "en", 1)}%`;
     case "HOURS":

@@ -84,7 +84,7 @@ function KpiCardContent({
   locale: Locale;
 }) {
   const { value, comparisonLabel, delta } = spec.data;
-  const displayValue = formatCompactMetric(value, spec.unit, locale);
+  const displayValue = formatCompactMetric(value, spec.unit, locale, false);
   const unitHint =
     spec.unit === "TOMAN" || spec.unit === "RIAL"
       ? formatUnitLabel(spec.unit, locale)
@@ -107,7 +107,12 @@ function KpiCardContent({
         className="flex min-w-0 items-baseline gap-1"
         title={formatMetricValue(value, spec.unit, locale)}
       >
-        <span className="truncate text-lg font-bold tracking-tight text-foreground tabular-nums sm:text-2xl">
+        <span
+          className={cn(
+            "truncate text-lg font-bold tracking-tight text-foreground sm:text-2xl",
+            locale === "en" && "tabular-nums",
+          )}
+        >
           {displayValue}
         </span>
         {unitHint ? (
@@ -154,22 +159,93 @@ function BarListContent({
   spec: BarListSpec;
   locale: Locale;
 }) {
-  const items: BarListItem[] = spec.data.items.map((item) => {
-    const formatted = formatCompactMetric(item.value, spec.unit, locale);
-    const valueLabel =
-      item.sharePct !== undefined
-        ? `${formatted} (${formatDeltaPercent(item.sharePct, locale)})`
-        : formatted;
-    return {
-      key: item.id,
-      label: item.label,
-      value: item.value,
-      valueLabel,
-      description: item.subtitle,
-    };
-  });
+  const hasSharePct = spec.data.items.some(
+    (item) =>
+      typeof item.sharePct === "number" && Number.isFinite(item.sharePct),
+  );
+
+  // When explicit share percentages are provided, scale each bar directly to 0–100%
+  // rather than stretching the largest share to fill the entire track.
+  if (hasSharePct) {
+    return (
+      <ol aria-label={spec.title} className="flex flex-col gap-3">
+        {spec.data.items.map((item) => {
+          const pct = Math.min(100, Math.max(0, item.sharePct ?? 0));
+          const formatted = formatCompactMetric(item.value, spec.unit, locale);
+          const valueLabel =
+            item.sharePct !== undefined
+              ? `${formatted} (${formatDeltaPercent(item.sharePct, locale)})`
+              : formatted;
+          return (
+            <li key={item.id} className="flex flex-col gap-1.5">
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <div className="min-w-0">
+                  <div className="truncate text-foreground">{item.label}</div>
+                  {item.subtitle ? (
+                    <div className="truncate text-xs text-muted-foreground">
+                      {item.subtitle}
+                    </div>
+                  ) : null}
+                </div>
+                <span className="shrink-0 font-medium text-foreground tabular-nums">
+                  {valueLabel}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                {pct > 0 ? (
+                  <div
+                    aria-hidden="true"
+                    className="h-full rounded-full bg-primary"
+                    style={{ inlineSize: `${pct}%` }}
+                  />
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    );
+  }
+
+  const items: BarListItem[] = spec.data.items.map((item) => ({
+    key: item.id,
+    label: item.label,
+    value: item.value,
+    valueLabel: formatCompactMetric(item.value, spec.unit, locale),
+    description: item.subtitle,
+  }));
 
   return <BarList items={items} label={spec.title} />;
+}
+
+function getTableStatusBadgeVariant(
+  label: string,
+): "success" | "warning" | "secondary" | "neutral" {
+  const normalized = label.trim().toLowerCase();
+  if (
+    normalized.includes("پرداخت") ||
+    normalized.includes("تسویه") ||
+    normalized.includes("paid") ||
+    normalized.includes("settled")
+  ) {
+    return "success";
+  }
+  if (
+    normalized.includes("در انتظار") ||
+    normalized.includes("pending") ||
+    normalized.includes("معلق")
+  ) {
+    return "warning";
+  }
+  if (
+    normalized.includes("تایید") ||
+    normalized.includes("تأیید") ||
+    normalized.includes("verified") ||
+    normalized.includes("approved")
+  ) {
+    return "secondary";
+  }
+  return "neutral";
 }
 
 function formatTableCellValue(
@@ -243,7 +319,9 @@ function DataTableContent({
                 <div className="flex w-full min-w-0 flex-col gap-1.5 py-1">
                   <div className="flex items-center justify-between gap-2">
                     {primaryCol?.kind === "badge" ? (
-                      <Badge variant="neutral">{primaryText}</Badge>
+                      <Badge variant={getTableStatusBadgeVariant(primaryText)}>
+                        {primaryText}
+                      </Badge>
                     ) : (
                       <span className="truncate text-sm font-medium text-foreground">
                         {primaryText}
@@ -251,7 +329,7 @@ function DataTableContent({
                     )}
                   </div>
                   {secondaryCols.length > 0 && (
-                    <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
                       {secondaryCols.map((col) => {
                         const cellText = formatTableCellValue(
                           row[col.key],
@@ -262,21 +340,25 @@ function DataTableContent({
                         return (
                           <div
                             key={col.key}
-                            className="flex min-w-0 flex-col gap-0.5"
+                            className="flex min-w-0 flex-col gap-0.5 text-start"
                           >
                             <dt className="truncate text-muted-foreground">
-                              {col.label}
+                              {col.label.replace(/\s*\([^)]*\)\s*$/u, "")}
                             </dt>
                             <dd
                               className={cn(
-                                "truncate text-foreground",
+                                "min-w-0 text-foreground",
                                 (col.kind === "number" ||
                                   col.kind === "currency") &&
                                   "font-medium tabular-nums",
                               )}
                             >
                               {col.kind === "badge" ? (
-                                <Badge variant="neutral">{cellText}</Badge>
+                                <Badge
+                                  variant={getTableStatusBadgeVariant(cellText)}
+                                >
+                                  {cellText}
+                                </Badge>
                               ) : (
                                 cellText
                               )}
@@ -295,18 +377,22 @@ function DataTableContent({
 
       {/* Desktop semantic table */}
       <div className="hidden overflow-x-auto md:block">
-        <Table>
+        <Table className="w-full">
           <TableHeader>
             <TableRow>
               {columns.map((col) => {
                 const isNumeric =
                   col.kind === "number" || col.kind === "currency";
+                const cleanLabel =
+                  col.kind === "currency"
+                    ? col.label.replace(/\s*\([^)]*\)\s*$/u, "")
+                    : col.label;
                 return (
                   <TableHead
                     key={col.key}
                     className={cn(isNumeric && "text-end")}
                   >
-                    {col.label}
+                    {cleanLabel}
                   </TableHead>
                 );
               })}
@@ -333,7 +419,9 @@ function DataTableContent({
                         className={cn(isNumeric && "text-end")}
                       >
                         {col.kind === "badge" ? (
-                          <Badge variant="neutral">{text}</Badge>
+                          <Badge variant={getTableStatusBadgeVariant(text)}>
+                            {text}
+                          </Badge>
                         ) : isNumeric ? (
                           <span className="font-medium tabular-nums">
                             {text}

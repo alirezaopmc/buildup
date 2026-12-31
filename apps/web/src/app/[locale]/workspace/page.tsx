@@ -137,8 +137,8 @@ export default function WorkspaceOverviewPage() {
         {overviewPage && overviewPage.widgets.length > 0 ? (
           <Button
             type="button"
-            variant={editMode ? "secondary" : "ghost"}
-            size="xs"
+            variant={editMode ? "secondary" : "outline"}
+            size="sm"
             onClick={() => setEditMode((prev) => !prev)}
           >
             <SlidersIcon className="size-3.5" aria-hidden />
@@ -161,20 +161,41 @@ export default function WorkspaceOverviewPage() {
         />
       ) : (
         <WidgetGrid>
-          {overviewPage.widgets.map((widget) => (
-            <WidgetRenderer
-              key={widget.id}
-              spec={widget.spec}
-              locale={locale}
-              onRemove={
-                editMode
-                  ? () => {
-                      void removeWidgetFromPage(overviewPage.id, widget.id);
-                    }
-                  : undefined
-              }
-            />
-          ))}
+          {(() => {
+            const halfWidthTypes = new Set([
+              "bar_chart",
+              "line_chart",
+              "donut_chart",
+              "bar_list",
+            ]);
+            const halfCount = overviewPage.widgets.filter((w) =>
+              halfWidthTypes.has(w.spec.type),
+            ).length;
+            const lastHalfId =
+              halfCount % 2 === 1
+                ? [...overviewPage.widgets]
+                    .reverse()
+                    .find((w) => halfWidthTypes.has(w.spec.type))?.id
+                : null;
+
+            return overviewPage.widgets.map((widget) => (
+              <WidgetRenderer
+                key={widget.id}
+                spec={widget.spec}
+                locale={locale}
+                className={
+                  widget.id === lastHalfId ? "lg:col-span-12" : undefined
+                }
+                onRemove={
+                  editMode
+                    ? () => {
+                        void removeWidgetFromPage(overviewPage.id, widget.id);
+                      }
+                    : undefined
+                }
+              />
+            ));
+          })()}
         </WidgetGrid>
       )}
     </div>

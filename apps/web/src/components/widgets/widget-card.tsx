@@ -122,7 +122,7 @@ export function WidgetCard({
     !isKpi &&
     !isCallout &&
     state !== "loading" &&
-    Boolean(sourceRef || drilldown);
+    Boolean(sourceRef || (drilldown && onDrilldown));
 
   const labels = isFa
     ? {
@@ -226,14 +226,14 @@ export function WidgetCard({
             {onRemove ? (
               <Button
                 type="button"
-                variant="ghost"
-                size="icon-xs"
+                variant="outline"
+                size="sm"
                 onClick={onRemove}
                 disabled={busy}
                 aria-label={labels.remove}
-                title={labels.remove}
               >
                 <TrashIcon className="size-3.5" aria-hidden="true" />
+                <span>{labels.remove}</span>
               </Button>
             ) : null}
           </div>
@@ -320,23 +320,16 @@ export function WidgetCard({
             ) : null}
           </div>
 
-          {drilldown ? (
-            onDrilldown ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => onDrilldown(drilldown)}
-              >
-                <span>{drilldown.label}</span>
-                <ExternalLinkIcon className="size-3" aria-hidden="true" />
-              </Button>
-            ) : (
-              <span className="inline-flex items-center gap-1">
-                <ExternalLinkIcon className="size-3" aria-hidden="true" />
-                <span>{drilldown.label}</span>
-              </span>
-            )
+          {drilldown && onDrilldown ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => onDrilldown(drilldown)}
+            >
+              <span>{drilldown.label}</span>
+              <ExternalLinkIcon className="size-3" aria-hidden="true" />
+            </Button>
           ) : null}
         </div>
       ) : null}
