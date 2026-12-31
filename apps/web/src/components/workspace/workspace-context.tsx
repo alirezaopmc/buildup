@@ -4,12 +4,13 @@ import type {
   AgentThreadSummary,
   AuthUser,
   DashboardPage,
+  Locale,
   SourceManifest,
   SourceSummary,
   WidgetSpec,
 } from "@buildup/shared";
 import { toast } from "@manovaspace/ui";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import {
   createContext,
   type ReactNode,
@@ -22,6 +23,7 @@ import {
 
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { ApiError, apiClient } from "@/lib/api-client";
+import { localizeDashboardPage } from "@/lib/localize-widget";
 
 export interface WorkspaceContextValue {
   user: AuthUser | null;
@@ -77,6 +79,7 @@ function buildPageSlug(title: string): string {
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const locale = useLocale() as Locale;
   const router = useRouter();
   const pathname = usePathname();
   const tPages = useTranslations("pages");
@@ -155,17 +158,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     void refreshWorkspace();
   }, [refreshWorkspace]);
 
+  const localizedPages = useMemo(
+    () => pages.map((page) => localizeDashboardPage(page, locale)),
+    [locale, pages],
+  );
+
   const activeSource = useMemo(() => sources[0] ?? null, [sources]);
 
   const activePage = useMemo(() => {
-    if (pages.length === 0) return null;
+    if (localizedPages.length === 0) return null;
     const match = pathname.match(/^\/workspace\/pages\/([^/]+)/);
     if (match?.[1]) {
       const slug = decodeURIComponent(match[1]);
-      return pages.find((page) => page.slug === slug) ?? null;
+      return localizedPages.find((page) => page.slug === slug) ?? null;
     }
-    return pages.find((page) => page.isDefault) ?? pages[0] ?? null;
-  }, [pages, pathname]);
+    return (
+      localizedPages.find((page) => page.isDefault) ?? localizedPages[0] ?? null
+    );
+  }, [localizedPages, pathname]);
 
   const refreshThreads = useCallback(async () => {
     setThreadsLoading(true);
@@ -353,7 +363,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       sources,
       activeSource,
       activeManifest,
-      pages,
+      pages: localizedPages,
       threads,
       threadsLoading,
       activeThreadId,
@@ -385,7 +395,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       sources,
       activeSource,
       activeManifest,
-      pages,
+      localizedPages,
       threads,
       threadsLoading,
       activeThreadId,
