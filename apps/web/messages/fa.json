@@ -219,7 +219,16 @@
     "healthTitle": "سلامت سرویس مرجع",
     "allowedMethods": "روش‌های مجاز",
     "readOnlyNote": "تمامی درخواست‌ها به این منبع در حالت فقط‌خواندنی ارسال می‌شوند.",
-    "openFullPage": "صفحه کامل"
+    "openFullPage": "صفحه کامل",
+    "banner": {
+      "snapshotTitle": "نمایش داده اسنپ‌شات",
+      "snapshotDescription": "اتصال زنده به «{source}» برقرار نیست؛ اعداد بر اساس آخرین نسخه ذخیره‌شده ({date}) نمایش داده می‌شوند.",
+      "snapshotDescriptionNoDate": "اتصال زنده به «{source}» برقرار نیست؛ اعداد بر اساس نسخه ذخیره‌شده نمایش داده می‌شوند.",
+      "degradedTitle": "ارتباط با منبع داده محدود است",
+      "degradedDescription": "دریافت اطلاعات زنده از «{source}» با اختلال مواجه شده است. آخرین بررسی موفق: {date}.",
+      "degradedDescriptionNoDate": "دریافت اطلاعات زنده از «{source}» با اختلال مواجه شده است.",
+      "detailsAction": "جزئیات"
+    }
   },
   "widgets": {
     "sampleBadge": "نمونه",

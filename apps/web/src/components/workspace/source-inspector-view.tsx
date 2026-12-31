@@ -7,6 +7,11 @@ import {
   AlertTitle,
   Badge,
   Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
   EmptyState,
   Skeleton,
   Spinner,
@@ -382,75 +387,55 @@ export function SourceInspectorView({
         </TabsList>
 
         <TabsContent value="health" className="mt-3 flex flex-col gap-3">
-          <section className="flex flex-col gap-3 rounded-2xl border border-border/70 bg-card p-4 text-card-foreground shadow-xs">
-            <div className="flex flex-col gap-0.5">
-              <h3 className="text-sm font-semibold text-foreground">
-                {t("healthTitle")}
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                {t("readOnlyNote")}
-              </p>
-            </div>
+          <Card size="sm">
+            <CardHeader>
+              <CardTitle>{t("healthTitle")}</CardTitle>
+              <CardDescription>{t("readOnlyNote")}</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <dl className="divide-y divide-border/60 text-sm">
+                <div className="flex items-center justify-between gap-4 py-2.5 first:pt-0">
+                  <dt className="text-muted-foreground">{t("statusLabel")}</dt>
+                  <dd className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 rounded-full ${tone.dotClass}`}
+                    />
+                    <span>{statusLabel}</span>
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 py-2.5">
+                  <dt className="text-muted-foreground">{t("versionLabel")}</dt>
+                  <dd dir="ltr" className="font-medium text-foreground">
+                    v{source.manifestVersion}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 py-2.5 last:pb-0">
+                  <dt className="text-muted-foreground">{t("lastChecked")}</dt>
+                  <dd className="font-medium text-foreground tabular-nums">
+                    {source.lastSyncedAt
+                      ? formatAsOf(source.lastSyncedAt, locale)
+                      : "-"}
+                  </dd>
+                </div>
+              </dl>
 
-            <div className="grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2">
-              <div className="flex flex-col gap-1 rounded-xl border border-border/60 bg-muted/30 p-3 text-start">
-                <span className="text-[11px] text-muted-foreground">
-                  {t("statusLabel")}
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
-                  <span
-                    aria-hidden="true"
-                    className={`size-1.5 rounded-full ${tone.dotClass}`}
-                  />
-                  <span>{statusLabel}</span>
-                </span>
-              </div>
-              <div className="flex flex-col gap-1 rounded-xl border border-border/60 bg-muted/30 p-3 text-start">
-                <span className="text-[11px] text-muted-foreground">
-                  {t("versionLabel")}
-                </span>
-                <span dir="ltr" className="text-start text-sm font-medium">
-                  v{source.manifestVersion}
-                </span>
-              </div>
-              <div className="flex flex-col gap-1 rounded-xl border border-border/60 bg-muted/30 p-3 text-start">
-                <span className="text-[11px] text-muted-foreground">
-                  {t("lastChecked")}
-                </span>
-                <span className="text-sm font-medium text-foreground tabular-nums">
-                  {source.lastSyncedAt
-                    ? formatAsOf(source.lastSyncedAt, locale)
-                    : "-"}
-                </span>
-              </div>
-              <div className="flex flex-col gap-1 rounded-xl border border-border/60 bg-muted/30 p-3 text-start">
-                <span className="text-[11px] text-muted-foreground">
-                  {t("endpointLabel")}
-                </span>
-                <span
-                  dir="ltr"
-                  className="truncate text-start text-sm font-medium"
-                >
-                  {source.baseUrl}
-                </span>
-              </div>
-            </div>
-
-            <Button
-              type="button"
-              variant="outline"
-              disabled={reconnecting}
-              className="w-full sm:w-auto"
-              onClick={() => void handleReconnect()}
-            >
-              {reconnecting ? (
-                <Spinner className="size-4" />
-              ) : (
-                <HistoryIcon className="size-4" aria-hidden />
-              )}
-              <span>{reconnecting ? t("reconnecting") : t("reconnect")}</span>
-            </Button>
-          </section>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={reconnecting}
+                className="w-full sm:w-auto sm:self-start"
+                onClick={() => void handleReconnect()}
+              >
+                {reconnecting ? (
+                  <Spinner className="size-4" />
+                ) : (
+                  <HistoryIcon className="size-4" aria-hidden />
+                )}
+                <span>{reconnecting ? t("reconnecting") : t("reconnect")}</span>
+              </Button>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         <TabsContent value="sitemap" className="mt-3">

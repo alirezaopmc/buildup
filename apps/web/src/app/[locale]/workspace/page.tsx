@@ -13,38 +13,32 @@ import {
   AlertTriangleIcon,
   ChartBarIcon,
   ChatBubbleLeftIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   SlidersIcon,
 } from "@manovaspace/ui/icons";
 import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { WidgetGrid, WidgetRenderer } from "@/components/widgets";
+import { SourceStatusBanner } from "@/components/workspace/source-status-banner";
 import { useWorkspace } from "@/components/workspace/workspace-context";
-import { formatAsOf } from "@/lib/format";
 
 export default function WorkspaceOverviewPage() {
   const locale = useLocale() as Locale;
-  const isFa = locale === "fa";
   const t = useTranslations("workspace");
   const tCommon = useTranslations("common");
 
   const {
-    activeSource,
     pages,
     loading,
     error,
     refreshWorkspace,
     openCopilotWithPrompt,
     removeWidgetFromPage,
-    setInspectorOpen,
   } = useWorkspace();
 
   const [editMode, setEditMode] = useState(false);
 
   const overviewPage = pages.find((page) => page.isDefault) ?? pages[0] ?? null;
-  const Chevron = isFa ? ChevronLeftIcon : ChevronRightIcon;
 
   if (loading) {
     return (
@@ -84,57 +78,12 @@ export default function WorkspaceOverviewPage() {
     );
   }
 
-  const isSnapshot = activeSource?.status === "snapshot_fallback";
-  const isDegraded =
-    activeSource?.status === "degraded" ||
-    activeSource?.status === "needs_reauth";
-
-  const statusText = isDegraded
-    ? t("sourceStatus.degraded")
-    : isSnapshot
-      ? t("sourceStatus.snapshot")
-      : t("sourceStatus.live");
-
-  const dotClass = isDegraded
-    ? "bg-destructive"
-    : isSnapshot
-      ? "bg-status-warning"
-      : "bg-status-success";
-
   return (
     <div className="flex flex-col gap-3 sm:gap-4">
-      {/* Slim single-line provenance strip + quiet edit toggle */}
-      <div className="flex items-center justify-between gap-2">
-        {activeSource ? (
-          <button
-            type="button"
-            onClick={() => setInspectorOpen(true)}
-            className="flex min-w-0 items-center gap-2 rounded-xl border border-border/60 bg-card/80 px-3 py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-card"
-          >
-            <span
-              aria-hidden="true"
-              className={`size-1.5 shrink-0 rounded-full ${dotClass}`}
-            />
-            <span className="shrink-0 font-medium text-foreground">
-              {statusText}
-            </span>
-            {activeSource.lastSyncedAt ? (
-              <>
-                <span aria-hidden="true" className="text-border">
-                  ·
-                </span>
-                <span className="truncate tabular-nums">
-                  {formatAsOf(activeSource.lastSyncedAt, locale)}
-                </span>
-              </>
-            ) : null}
-            <Chevron className="size-3.5 shrink-0" aria-hidden />
-          </button>
-        ) : (
-          <div />
-        )}
+      <SourceStatusBanner />
 
-        {overviewPage && overviewPage.widgets.length > 0 ? (
+      {overviewPage && overviewPage.widgets.length > 0 ? (
+        <div className="flex items-center justify-end">
           <Button
             type="button"
             variant={editMode ? "secondary" : "outline"}
@@ -144,8 +93,8 @@ export default function WorkspaceOverviewPage() {
             <SlidersIcon className="size-3.5" aria-hidden />
             <span>{editMode ? tCommon("confirm") : tCommon("edit")}</span>
           </Button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       {!overviewPage || overviewPage.widgets.length === 0 ? (
         <EmptyState
