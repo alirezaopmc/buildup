@@ -18,6 +18,7 @@ import { type Job, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { z } from "zod";
 
+import { publicRunError } from "../common/run-errors.js";
 import type { AgentWorkerConfig } from "../config/env.js";
 import {
   type HistoryMessageRow,
@@ -182,7 +183,6 @@ export class AgentWorkerService {
   readonly toolRegistry: WorkerToolRegistry;
   private readonly checkpointer: PostgresSaver;
   private readonly workerConnection: Redis;
-  private readonly cancelControllers = new Map<string, AbortController>();
   private worker: Worker<AgentRunJobPayload> | null = null;
 
   constructor(private readonly config: AgentWorkerConfig) {
@@ -374,6 +374,9 @@ export class AgentWorkerService {
   async handleJob(rawPayload: AgentRunJobPayload): Promise<void> {
     const payload = AgentRunJobPayloadSchema.parse(rawPayload);
 
+    if (Boolean(payload.mock) !== (this.config.llmMode === "mock")) {
+      throw new Error("Run and worker model modes do not match");
+    }
     if (payload.kind === "resume" && payload.interruptId) {
       const interruptStatus = await this.repository.getInterruptStatus(
         payload.interruptId,
@@ -397,6 +400,14 @@ export class AgentWorkerService {
       this.config.leaseTtlMs,
     );
     if (!leased) {
+      // A fast response can reach the queue before the paused job releases
+      // its lease. Retry without discarding the resume or its checkpoint.
+      if (
+        payload.kind === "resume" &&
+        (await this.repository.isResuming(payload.runId))
+      ) {
+        throw new Error("Previous run lease is still being released");
+      }
       const finalized = await this.finalizeAbandonedRunIfNeeded(payload.runId);
       if (!finalized) {
         console.log(
@@ -407,10 +418,10 @@ export class AgentWorkerService {
     }
 
     const abortController = new AbortController();
-    this.cancelControllers.set(payload.runId, abortController);
 
     const cancelSub = new Redis(this.config.redisUrl, {
       maxRetriesPerRequest: 3,
+      commandTimeout: 5000,
     });
     const cancelChannel = runCancelChannel(payload.runId);
     cancelSub.on("message", (channel: string) => {
@@ -418,28 +429,30 @@ export class AgentWorkerService {
         abortController.abort();
       }
     });
-    await cancelSub.subscribe(cancelChannel);
-
-    // Close race between acquireRunLease and Redis Pub/Sub subscribe:
-    // if cancellation arrived in that window, abort immediately.
-    if (await this.repository.isCancelRequested(leased.id)) {
-      abortController.abort();
-    }
-
     const renewInterval = Math.max(
       2_000,
       Math.floor(this.config.leaseTtlMs / 3),
     );
     const renewTimer = setInterval(() => {
-      void this.repository.renewRunLease(
-        payload.runId,
-        this.config.workerId,
-        this.config.leaseTtlMs,
-      );
+      void this.repository
+        .renewRunLease(
+          payload.runId,
+          this.config.workerId,
+          this.config.leaseTtlMs,
+        )
+        .then((renewed) => {
+          if (!renewed) abortController.abort();
+        })
+        .catch(() => {
+          abortController.abort(new Error("Lease renewal failed"));
+        });
     }, renewInterval);
     renewTimer.unref?.();
 
     try {
+      await cancelSub.subscribe(cancelChannel);
+      if (await this.repository.isCancelRequested(leased.id))
+        throw new RunCancelledError();
       const userSettings =
         this.config.llmMode === "mock"
           ? null
@@ -457,9 +470,7 @@ export class AgentWorkerService {
         model,
         checkpointer: this.checkpointer,
         maxToolIterations: this.config.maxToolIterations,
-        getSignal: (runId) =>
-          this.cancelControllers.get(runId)?.signal ??
-          new AbortController().signal,
+        getSignal: () => abortController.signal,
         resolveSourceByUrl: async ({ userId, browserSessionId }) => {
           const currentUrl = await this.repository.getBrowserSessionCurrentUrl(
             userId,
@@ -500,7 +511,10 @@ export class AgentWorkerService {
                           : {}),
                         submit: true,
                       }),
-                      signal: params.signal,
+                      signal: AbortSignal.any([
+                        params.signal,
+                        AbortSignal.timeout(45_000),
+                      ]),
                     },
                   );
                   if (!res.ok) {
@@ -558,7 +572,10 @@ export class AgentWorkerService {
                       userId: params.userId,
                       browserSessionId: params.browserSessionId,
                     }),
-                    signal: params.signal,
+                    signal: AbortSignal.any([
+                      params.signal,
+                      AbortSignal.timeout(45_000),
+                    ]),
                   },
                 );
               }
@@ -566,13 +583,12 @@ export class AgentWorkerService {
       });
 
       const threadConfig = {
+        signal: abortController.signal,
         configurable: {
           thread_id: leased.graph_thread_id,
         },
         recursionLimit: Math.max(80, this.config.maxToolIterations * 2 + 24),
       };
-
-      let titlePromise: Promise<void> | null = null;
 
       if (payload.kind === "resume") {
         await graph.invoke(
@@ -606,7 +622,7 @@ export class AgentWorkerService {
               abortController.signal,
               AbortSignal.timeout(15_000),
             ]);
-            titlePromise = (async () => {
+            void (async () => {
               let nextTitle: string;
               try {
                 nextTitle = await generateConversationTitle(
@@ -615,12 +631,12 @@ export class AgentWorkerService {
                   firstUserText,
                   { signal: titleSignal },
                 );
-              } catch (err) {
+              } catch {
                 if (abortController.signal.aborted) {
                   return;
                 }
                 console.warn(
-                  `[agent-worker] title generation failed for conversation=${leased.conversation_id}: ${err instanceof Error ? err.message : String(err)}`,
+                  `[agent-worker] title generation failed for conversation=${leased.conversation_id}`,
                 );
                 nextTitle = fallbackTitleFromMessage(firstUserText);
               }
@@ -687,10 +703,6 @@ export class AgentWorkerService {
         );
       }
 
-      if (titlePromise) {
-        await titlePromise;
-      }
-
       if (
         abortController.signal.aborted ||
         (await this.repository.isCancelRequested(leased.id))
@@ -725,9 +737,10 @@ export class AgentWorkerService {
       );
     } catch (err) {
       const isCancelled =
-        err instanceof RunCancelledError ||
-        abortController.signal.aborted ||
-        (await this.repository.isCancelRequested(leased.id).catch(() => false));
+        (await this.repository
+          .isCancelRequested(leased.id)
+          .catch(() => false)) ||
+        (err instanceof RunCancelledError && !abortController.signal.aborted);
       if (isCancelled) {
         const result = await this.repository.markRunCancelled(
           leased.conversation_id,
@@ -753,26 +766,25 @@ export class AgentWorkerService {
         return;
       }
 
-      const message = err instanceof Error ? err.message : String(err);
+      const failure = publicRunError(err);
       const failed = await this.repository.markRunFailed(
         leased.conversation_id,
         leased.id,
         this.config.workerId,
-        { message },
+        failure,
       );
       if (failed) {
         await this.repository.appendEvent(
           leased.conversation_id,
           leased.id,
           "run.failed",
-          { reason: "error", message },
+          { reason: "error", ...failure },
         );
       }
-      throw err;
+      console.error(`[agent-worker] run=${leased.id} failed: ${failure.code}`);
     } finally {
       clearInterval(renewTimer);
-      this.cancelControllers.delete(payload.runId);
-      await cancelSub.unsubscribe(cancelChannel).catch(() => undefined);
+
       cancelSub.disconnect();
       await this.repository.releaseRunLease(leased.id, this.config.workerId);
     }

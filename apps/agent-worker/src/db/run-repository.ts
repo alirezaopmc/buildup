@@ -80,9 +80,11 @@ export class RunRepository {
       max: 10,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
+      statement_timeout: 30_000,
     });
     this.publisher = new Redis(redisUrl, {
       maxRetriesPerRequest: 3,
+      commandTimeout: 2000,
       enableReadyCheck: true,
     });
   }
@@ -209,6 +211,14 @@ export class RunRepository {
     return res.rows[0]?.source_id?.trim() || null;
   }
 
+  async isResuming(runId: string): Promise<boolean> {
+    const result = await this.pool.query(
+      "SELECT 1 FROM agent_runs WHERE id = $1 AND status = 'resuming' AND cancel_requested_at IS NULL",
+      [runId],
+    );
+    return result.rows.length > 0;
+  }
+
   async acquireRunLease(
     runId: string,
     workerId: string,
@@ -243,7 +253,7 @@ export class RunRepository {
         UPDATE agent_runs
         SET lease_expires_at = NOW() + ($3::int * INTERVAL '1 millisecond'),
             updated_at = NOW()
-        WHERE id = $1 AND lease_owner = $2
+        WHERE id = $1 AND lease_owner = $2 AND cancel_requested_at IS NULL
       `,
       [runId, workerId, leaseTtlMs],
     );
@@ -274,7 +284,11 @@ export class RunRepository {
     if (!row) {
       return true;
     }
-    return row.cancel_requested_at !== null || row.status === "cancelled";
+    return (
+      row.cancel_requested_at !== null ||
+      row.status === "cancelled" ||
+      row.status === "failed"
+    );
   }
 
   async getConversationTitle(conversationId: string): Promise<string | null> {
@@ -318,6 +332,7 @@ export class RunRepository {
           SELECT id, role, content, created_at
           FROM messages
           WHERE conversation_id = $1
+            AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = messages.run_id AND r.status IN ('failed','cancelled'))
           ORDER BY created_at DESC
           LIMIT $2
         ) recent
@@ -432,7 +447,7 @@ export class RunRepository {
           SET status = 'running',
               started_at = NOW(),
               error = NULL
-          WHERE id = $1
+          WHERE id = $1 AND status <> 'cancelled'
         `,
         [row.id],
       );
@@ -442,7 +457,10 @@ export class RunRepository {
     const inserted = await this.pool.query<{ id: string }>(
       `
         INSERT INTO tool_executions (run_id, tool_name, tool_source, idempotency_key, input, status, started_at)
-        VALUES ($1, $2, $3, $4, $5::jsonb, 'running', NOW())
+        SELECT $1, $2, $3, $4, $5::jsonb, 'running', NOW()
+        FROM agent_runs WHERE id = $1 AND status IN ('queued','running')
+          AND cancel_requested_at IS NULL
+        FOR UPDATE
         ON CONFLICT (idempotency_key) DO UPDATE
         SET status = CASE WHEN tool_executions.status = 'completed' THEN tool_executions.status ELSE 'running' END
         RETURNING id
@@ -488,7 +506,7 @@ export class RunRepository {
         SET status = 'completed',
             output = $2::jsonb,
             completed_at = NOW()
-        WHERE id = $1
+        WHERE id = $1 AND status = 'running'
       `,
       [executionId, JSON.stringify(redactRecord(output))],
     );
@@ -504,7 +522,7 @@ export class RunRepository {
         SET status = 'failed',
             error = $2::jsonb,
             completed_at = NOW()
-        WHERE id = $1
+        WHERE id = $1 AND status = 'running'
       `,
       [executionId, JSON.stringify(redactRecord(error))],
     );
@@ -520,7 +538,7 @@ export class RunRepository {
         SET status = 'cancelled',
             error = $2::jsonb,
             completed_at = NOW()
-        WHERE id = $1
+        WHERE id = $1 AND status = 'running'
       `,
       [executionId, JSON.stringify(redactRecord(error))],
     );
@@ -682,7 +700,10 @@ export class RunRepository {
     const res = await this.pool.query<{ id: string }>(
       `
         INSERT INTO messages (conversation_id, role, content, run_id)
-        VALUES ($1, 'assistant', $2::jsonb, $3)
+        SELECT $1, 'assistant', $2::jsonb, $3
+        FROM agent_runs WHERE id = $3 AND conversation_id = $1
+          AND status IN ('queued','running') AND cancel_requested_at IS NULL
+        FOR UPDATE
         RETURNING id
       `,
       [conversationId, JSON.stringify(content), runId],
@@ -824,6 +845,14 @@ export class RunRepository {
       );
       const transitioned = (runRes.rowCount ?? 0) > 0;
       if (transitioned) {
+        await client.query(
+          "UPDATE agent_interrupts SET status = 'cancelled', updated_at = NOW() WHERE run_id = $1 AND status IN ('pending','validating')",
+          [runId],
+        );
+        await client.query(
+          "UPDATE tool_executions SET status = 'failed', completed_at = NOW() WHERE run_id = $1 AND status IN ('pending','running')",
+          [runId],
+        );
         await client.query(
           `
             UPDATE conversations

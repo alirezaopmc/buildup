@@ -69,7 +69,7 @@ export class RunsController {
 
   @Post(":id/cancel")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Request cooperative cancellation of an agent run" })
+  @ApiOperation({ summary: "Cancel an agent run and release the conversation" })
   @ApiParam({ name: "id", format: "uuid" })
   @ApiNotFoundResponse({ description: "Run not found" })
   cancelRun(

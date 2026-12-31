@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 export const QUEUE_NAMES = {
-  AGENT_RUNS: "agent-runs",
+  AGENT_RUNS: "agent-runs-live",
+  MOCK_AGENT_RUNS: "agent-runs-mock",
   BROWSER_JOBS: "browser-jobs",
 } as const;
 
@@ -14,6 +15,29 @@ export const AgentRunsQueueNameSchema = z
     /^[a-zA-Z0-9._-]+$/,
     "AGENT_RUNS_QUEUE_NAME may only contain letters, numbers, '.', '_', and '-'",
   );
+
+// Both processes must resolve the same queue, including when an integration
+// test provides a custom queue name on a shared Redis instance.
+export function agentRuntimeSettings(env: {
+  LLM_MODE: "auto" | "openai" | "mock";
+  NODE_ENV: string;
+  AGENT_RUNS_QUEUE_NAME: string;
+}) {
+  const mock = env.LLM_MODE === "mock";
+  if (mock && env.NODE_ENV !== "test") {
+    throw new Error(
+      "LLM_MODE=mock requires NODE_ENV=test. Set LLM_MODE=auto for live requests.",
+    );
+  }
+  return {
+    llmMode: env.LLM_MODE,
+    agentRunsQueueName: !mock
+      ? env.AGENT_RUNS_QUEUE_NAME
+      : env.AGENT_RUNS_QUEUE_NAME === QUEUE_NAMES.AGENT_RUNS
+        ? QUEUE_NAMES.MOCK_AGENT_RUNS
+        : `${env.AGENT_RUNS_QUEUE_NAME}-mock`,
+  };
+}
 
 export const DEFAULT_CONVERSATION_TITLE = "New conversation";
 export const DEFAULT_CONVERSATION_TITLES = [
@@ -227,6 +251,7 @@ export const AgentRunJobPayloadSchema = z.object({
   conversationId: z.string().uuid(),
   userId: z.string().uuid(),
   graphThreadId: z.string().min(1),
+  mock: z.boolean().optional(),
   kind: z.enum(["start", "resume"]).default("start"),
   interruptId: z.string().uuid().optional(),
   resumeMeta: z.record(z.string(), z.unknown()).optional(),

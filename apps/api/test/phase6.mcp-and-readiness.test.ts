@@ -480,6 +480,12 @@ describe("Phase 6 MCP integration, tool permissions & production readiness", () 
       [intrId],
     );
     expect(checkIntr.rows[0]?.status).toBe("expired");
+    const timedOut = await apiJson<{ status: string; error: { code: string } }>(
+      `/runs/${runId}`,
+      { token: userAToken },
+    );
+    expect(timedOut.data.status).toBe("failed");
+    expect(timedOut.data.error.code).toBe("RUN_TIMEOUT");
 
     const checkSess = await pool.query<{ status: string }>(
       "SELECT status FROM browser_sessions WHERE id = $1",

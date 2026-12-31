@@ -20,7 +20,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { and, asc, eq, gt, lte } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
 
 import { SessionManagerService } from "../browser-sessions/session-manager.service.js";
 import { DbService } from "../db/db.service.js";
@@ -32,6 +32,27 @@ import {
 } from "../db/schema.js";
 import { EventsService } from "../events/events.service.js";
 import { OutboxService } from "../outbox/outbox.service.js";
+
+// Lock in the same order as Stop (run before interrupt). In particular, a
+// delayed credential response must never revive a cancelled run.
+async function lockWaitingRun(
+  tx: Parameters<Parameters<DbService["db"]["transaction"]>[0]>[0],
+  row: AgentInterruptRow,
+) {
+  const [run] = await tx
+    .select({ id: agentRuns.id })
+    .from(agentRuns)
+    .where(
+      and(
+        eq(agentRuns.id, row.runId),
+        eq(agentRuns.userId, row.userId),
+        inArray(agentRuns.status, ["waiting_for_user", "waiting_for_approval"]),
+        isNull(agentRuns.cancelRequestedAt),
+      ),
+    )
+    .for("update");
+  if (!run) throw new ConflictException("Run is no longer waiting for input");
+}
 
 function toAgentInterrupt(row: AgentInterruptRow): AgentInterrupt {
   return {
@@ -292,6 +313,7 @@ export class InterruptsService {
     const now = new Date();
 
     const { updated, run } = await this.dbService.db.transaction(async (tx) => {
+      await lockWaitingRun(tx, row);
       const [updatedInterrupt] = await tx
         .update(agentInterrupts)
         .set({
@@ -443,6 +465,7 @@ export class InterruptsService {
       const failTime = new Date();
       if (sessionUnavailable) {
         await this.dbService.db.transaction(async (tx) => {
+          await lockWaitingRun(tx, row);
           await tx
             .update(agentInterrupts)
             .set({
@@ -458,6 +481,7 @@ export class InterruptsService {
               and(
                 eq(agentInterrupts.id, row.id),
                 eq(agentInterrupts.userId, userId),
+                eq(agentInterrupts.status, "validating"),
               ),
             );
 
@@ -527,6 +551,7 @@ export class InterruptsService {
           and(
             eq(agentInterrupts.id, row.id),
             eq(agentInterrupts.userId, userId),
+            eq(agentInterrupts.status, "validating"),
           ),
         );
       throw new BadGatewayException(
@@ -536,6 +561,7 @@ export class InterruptsService {
 
     const now = new Date();
     const run = await this.dbService.db.transaction(async (tx) => {
+      await lockWaitingRun(tx, row);
       await tx
         .update(agentInterrupts)
         .set({
@@ -551,6 +577,7 @@ export class InterruptsService {
           and(
             eq(agentInterrupts.id, row.id),
             eq(agentInterrupts.userId, userId),
+            eq(agentInterrupts.status, "validating"),
           ),
         );
 
@@ -619,6 +646,7 @@ export class InterruptsService {
     const now = new Date();
 
     const updated = await this.dbService.db.transaction(async (tx) => {
+      await lockWaitingRun(tx, existing);
       const [cancelled] = await tx
         .update(agentInterrupts)
         .set({

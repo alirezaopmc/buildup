@@ -225,9 +225,7 @@ describe("Phase 1 end-to-end agent foundation", () => {
     expect(messages.data.length).toBe(2);
     expect(messages.data[0]?.role).toBe("user");
     expect(messages.data[1]?.role).toBe("assistant");
-    expect(messages.data[1]?.content[0]?.text).toContain(
-      "Hello Buildup agent!",
-    );
+    expect(messages.data[1]?.content[0]?.text).toBe("Offline test completed.");
 
     const cpRes = await pool.query<{ count: string }>(
       "SELECT COUNT(*)::text AS count FROM checkpoints WHERE thread_id = $1",

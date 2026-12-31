@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { AgentRunsQueueNameSchema, QUEUE_NAMES } from "@buildup/shared";
+import {
+  AgentRunsQueueNameSchema,
+  agentRuntimeSettings,
+  QUEUE_NAMES,
+} from "@buildup/shared";
 import dotenv from "dotenv";
 import { z } from "zod";
 
@@ -227,11 +231,10 @@ export function loadEnv(): AppConfig {
     authRateLimitWindowMs: data.AUTH_RATE_LIMIT_WINDOW_MS,
     authRateLimitMax: data.AUTH_RATE_LIMIT_MAX,
     redisUrl: data.REDIS_URL,
-    agentRunsQueueName: data.AGENT_RUNS_QUEUE_NAME,
+    ...agentRuntimeSettings(data),
     openaiBaseUrl: data.OPENAI_BASE_URL,
     openaiApiKey: data.OPENAI_API_KEY,
     openaiModel: data.OPENAI_MODEL,
-    llmMode: data.LLM_MODE,
     secretsEncryptionKey: data.SECRETS_ENCRYPTION_KEY?.trim() || undefined,
     allowPrivateLlmEndpoints: data.ALLOW_PRIVATE_LLM_ENDPOINTS === "true",
     internalWorkerSecret: data.INTERNAL_WORKER_SECRET,

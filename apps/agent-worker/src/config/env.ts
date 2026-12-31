@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { AgentRunsQueueNameSchema, QUEUE_NAMES } from "@buildup/shared";
+import {
+  AgentRunsQueueNameSchema,
+  agentRuntimeSettings,
+  QUEUE_NAMES,
+} from "@buildup/shared";
 import dotenv from "dotenv";
 import { z } from "zod";
 
@@ -102,11 +106,10 @@ export function loadAgentWorkerConfig(): AgentWorkerConfig {
   return {
     databaseUrl: d.DATABASE_URL,
     redisUrl: d.REDIS_URL,
-    agentRunsQueueName: d.AGENT_RUNS_QUEUE_NAME,
+    ...agentRuntimeSettings(d),
     openaiBaseUrl: d.OPENAI_BASE_URL?.trim() || undefined,
     openaiApiKey: d.OPENAI_API_KEY?.trim() || undefined,
     openaiModel: d.OPENAI_MODEL,
-    llmMode: d.LLM_MODE,
     workerId: d.WORKER_ID?.trim() || `agent-worker-${randomUUID().slice(0, 8)}`,
     leaseTtlMs: d.AGENT_LEASE_TTL_MS,
     concurrency: d.AGENT_CONCURRENCY,

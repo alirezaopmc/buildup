@@ -22,6 +22,7 @@ import {
 } from "@langchain/langgraph";
 import type { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 
+import { withAbort } from "../common/run-errors.js";
 import type { RunRepository } from "../db/run-repository.js";
 import type { AgentChatModel } from "../llm/model-provider.js";
 import {
@@ -365,6 +366,11 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
     };
   };
 
+  function invokeModel(messages: BaseMessage[], runSignal: AbortSignal) {
+    const signal = AbortSignal.any([runSignal, AbortSignal.timeout(90_000)]);
+    return withAbort(signal, () => deps.model.invoke(messages, { signal }));
+  }
+
   const agentReasoningNode = async (state: AgentGraphStateType) => {
     const signal = await assertNotCancelled(state.runId);
     // Keep only the latest system prompt at index 0 so older checkpoints never
@@ -381,7 +387,8 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           ...state.messages.filter((msg) => !(msg instanceof SystemMessage)),
         ]
       : state.messages;
-    const response = await deps.model.invoke(modelMessages, { signal });
+    const response = await invokeModel(modelMessages, signal);
+    await assertNotCancelled(state.runId);
     const nextIteration = state.iteration + 1;
     const hasToolCalls =
       Array.isArray(response.tool_calls) && response.tool_calls.length > 0;
@@ -397,14 +404,14 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
         const fallbackText = `Stopped after reaching the maximum tool iteration limit (${deps.maxToolIterations}). Please review the completed tool steps above or send a follow-up message to continue.`;
         text = fallbackText;
         try {
-          const wrapUpResponse = await deps.model.invoke(
+          const wrapUpResponse = await invokeModel(
             [
               ...modelMessages,
               new HumanMessage(
                 `You have reached the maximum tool iteration limit (${deps.maxToolIterations}) for this turn. Do not call any tools. In the same language as the user's messages, provide a concise final response summarizing what you accomplished and found so far, clearly list any remaining steps that were not completed, and let the user know they can send a follow-up message to continue.`,
               ),
             ],
-            { signal },
+            signal,
           );
           const wrapUpHasToolCalls =
             Array.isArray(wrapUpResponse.tool_calls) &&
@@ -423,6 +430,13 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
         // follow-up turns in this checkpoint never fail provider validation.
         outgoingMessage = new AIMessage({ content: text });
       }
+      if (
+        !text.trim() ||
+        /^mock (?:assistant|agent) response\s*:/i.test(text.trim())
+      ) {
+        throw new Error("INVALID_MODEL_RESPONSE");
+      }
+      await assertNotCancelled(state.runId);
       const messageId = await deps.repository.saveAssistantMessage(
         state.conversationId,
         state.runId,

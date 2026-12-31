@@ -23,6 +23,11 @@ const ABANDONED_RUN_ERROR = {
   message: "Run lease expired and was swept by maintenance",
 };
 
+const RUN_TIMEOUT_ERROR = {
+  code: "RUN_TIMEOUT",
+  message: "The request timed out. Please retry.",
+};
+
 export interface MaintenanceSweepResult {
   workers: ReconcileWorkersResponse;
   closedExpiredBrowserSessions: number;
@@ -47,7 +52,9 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     this.timer = setInterval(() => {
-      void this.runSweep();
+      void this.runSweep().catch(() => {
+        /* logged by runSweep */
+      });
     }, this.configService.maintenanceIntervalMs);
     this.timer.unref?.();
   }
@@ -122,7 +129,7 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
         })
         .where(
           and(
-            eq(agentInterrupts.status, "pending"),
+            inArray(agentInterrupts.status, ["pending", "validating"]),
             lte(agentInterrupts.expiresAt, now),
           ),
         )
@@ -136,21 +143,34 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
             completedAt: now,
             leaseOwner: null,
             leaseExpiresAt: null,
-            error: sql<Record<
-              string,
-              unknown
-            > | null>`CASE WHEN ${agentRuns.cancelRequestedAt} IS NOT NULL THEN ${agentRuns.error} ELSE ${JSON.stringify(ABANDONED_RUN_ERROR)}::jsonb END`,
+            error: sql<Record<string, unknown> | null>`CASE
+                WHEN ${agentRuns.cancelRequestedAt} IS NOT NULL THEN ${agentRuns.error}
+                WHEN ${agentRuns.status} IN ('running', 'resuming') THEN ${JSON.stringify(ABANDONED_RUN_ERROR)}::jsonb
+                ELSE ${JSON.stringify(RUN_TIMEOUT_ERROR)}::jsonb END`,
             updatedAt: now,
           })
           .where(
-            and(
-              inArray(agentRuns.status, ["running", "resuming"]),
-              or(
-                sql`${agentRuns.leaseExpiresAt} < NOW() - INTERVAL '1 minute'`,
-                and(
-                  isNull(agentRuns.leaseExpiresAt),
-                  sql`${agentRuns.updatedAt} < NOW() - INTERVAL '1 minute'`,
+            or(
+              and(
+                inArray(agentRuns.status, ["running", "resuming"]),
+                or(
+                  sql`${agentRuns.leaseExpiresAt} < NOW() - INTERVAL '1 minute'`,
+                  and(
+                    isNull(agentRuns.leaseExpiresAt),
+                    sql`${agentRuns.updatedAt} < NOW() - INTERVAL '1 minute'`,
+                  ),
                 ),
+              ),
+              and(
+                inArray(agentRuns.status, ["queued", "waiting_for_browser"]),
+                sql`${agentRuns.updatedAt} < NOW() - INTERVAL '2 minutes'`,
+              ),
+              and(
+                inArray(agentRuns.status, [
+                  "waiting_for_user",
+                  "waiting_for_approval",
+                ]),
+                sql`NOT EXISTS (SELECT 1 FROM agent_interrupts i WHERE i.run_id = ${agentRuns.id} AND i.status IN ('pending','validating'))`,
               ),
             ),
           )
@@ -158,12 +178,14 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
             id: agentRuns.id,
             conversationId: agentRuns.conversationId,
             status: agentRuns.status,
+            error: agentRuns.error,
           });
 
         const swept: Array<{
           id: string;
           conversationId: string;
           status: string;
+          error: Record<string, unknown> | null;
           cancelledInterrupts: Array<{ id: string; type: string }>;
         }> = [];
 
@@ -175,7 +197,7 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
               status: isCancelled ? "cancelled" : "failed",
               error: isCancelled
                 ? { code: "cancelled", message: "Run cancelled" }
-                : ABANDONED_RUN_ERROR,
+                : run.error,
               completedAt: now,
             })
             .where(
@@ -194,7 +216,7 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
             .where(
               and(
                 eq(agentInterrupts.runId, run.id),
-                eq(agentInterrupts.status, "pending"),
+                inArray(agentInterrupts.status, ["pending", "validating"]),
               ),
             )
             .returning({
@@ -219,6 +241,7 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
             id: run.id,
             conversationId: run.conversationId,
             status: run.status,
+            error: run.error,
             cancelledInterrupts,
           });
         }
@@ -254,8 +277,7 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
               eventType: "run.failed",
               payload: {
                 reason: "error",
-                code: ABANDONED_RUN_ERROR.code,
-                message: ABANDONED_RUN_ERROR.message,
+                ...run.error,
               },
             });
           }

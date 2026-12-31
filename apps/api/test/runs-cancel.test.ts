@@ -152,7 +152,7 @@ describe("RunsService.cancelRun", () => {
     }
   });
 
-  it("requests cooperative cancellation for actively leased running runs", async () => {
+  it("releases an actively leased run immediately, even if the worker never acknowledges", async () => {
     const fixture = await createFixture({
       status: "running",
       leaseOwner: "worker-1",
@@ -161,10 +161,15 @@ describe("RunsService.cancelRun", () => {
     try {
       const { service, events, publishedCancels } = createService();
       const res = await service.cancelRun(fixture.userId, fixture.runId);
-      expect(res.status).toBe("running");
+      expect(res.status).toBe("cancelled");
       expect(res.cancelRequested).toBe(true);
       expect(publishedCancels).toEqual([fixture.runId]);
-      expect(events).toEqual([]);
+      expect(events.map((e) => e.eventType)).toEqual(["run.failed"]);
+      expect(
+        (await service.cancelRun(fixture.userId, fixture.runId)).status,
+      ).toBe("cancelled");
+      expect(events.length).toBe(1);
+      expect(publishedCancels).toEqual([fixture.runId]);
 
       const runRes = await pool.query<{
         status: string;
@@ -172,7 +177,7 @@ describe("RunsService.cancelRun", () => {
       }>("SELECT status, cancel_requested_at FROM agent_runs WHERE id = $1", [
         fixture.runId,
       ]);
-      expect(runRes.rows[0]?.status).toBe("running");
+      expect(runRes.rows[0]?.status).toBe("cancelled");
       expect(runRes.rows[0]?.cancel_requested_at).not.toBeNull();
     } finally {
       await fixture.cleanup();

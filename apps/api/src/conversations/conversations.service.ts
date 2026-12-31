@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   type AgentRunStatus,
   type Conversation,
@@ -203,8 +204,6 @@ export class ConversationsService {
       }
     }
 
-    const graphThreadId = `conv:${conversationId}`;
-
     try {
       return await this.dbService.db.transaction(async (tx) => {
         const [conv] = await tx
@@ -223,13 +222,24 @@ export class ConversationsService {
         }
 
         let resolvedOptions = dto.options ?? null;
+        const previousRuns = await tx
+          .select({
+            options: agentRuns.options,
+            status: agentRuns.status,
+            thread: agentRuns.graphThreadId,
+          })
+          .from(agentRuns)
+          .where(eq(agentRuns.conversationId, conversationId))
+          .orderBy(desc(agentRuns.createdAt))
+          .limit(10);
+        // A failed or stopped graph can contain an unanswered tool call or
+        // a pending interrupt. Rebuild from durable history on a fresh thread.
+        const last = previousRuns[0];
+        const graphThreadId =
+          last?.status === "completed"
+            ? last.thread
+            : `conv:${conversationId}:${randomUUID()}`;
         if (!resolvedOptions?.sourceId) {
-          const previousRuns = await tx
-            .select({ options: agentRuns.options })
-            .from(agentRuns)
-            .where(eq(agentRuns.conversationId, conversationId))
-            .orderBy(desc(agentRuns.createdAt))
-            .limit(10);
           const inheritedSourceId = previousRuns
             .map((item) =>
               typeof item.options?.sourceId === "string"

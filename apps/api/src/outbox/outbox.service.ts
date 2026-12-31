@@ -1,4 +1,8 @@
-import { AgentRunJobPayloadSchema, redactRecord } from "@buildup/shared";
+import {
+  AgentRunJobPayloadSchema,
+  QUEUE_NAMES,
+  redactRecord,
+} from "@buildup/shared";
 import {
   Injectable,
   Logger,
@@ -73,7 +77,11 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
         eventType: input.eventType,
         aggregateType: input.aggregateType,
         aggregateId: input.aggregateId,
-        payload: redactRecord(input.payload),
+        payload: redactRecord({
+          ...input.payload,
+          mock: this.configService.llmMode === "mock",
+          queueName: this.configService.agentRunsQueueName,
+        }),
         status: "pending",
         attempts: 0,
         availableAt: input.availableAt ?? new Date(),
@@ -107,6 +115,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
               WHERE status IN ('pending', 'failed')
                 AND available_at <= NOW()
                 AND attempts < $2
+                AND COALESCE(payload->>'queueName', $3) = $4
               ORDER BY available_at ASC, created_at ASC
               LIMIT $1
               FOR UPDATE SKIP LOCKED
@@ -118,7 +127,12 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
             WHERE o.id = next_events.id
             RETURNING o.id, o.event_type, o.aggregate_type, o.aggregate_id, o.payload, o.attempts
           `,
-          [limit, MAX_OUTBOX_ATTEMPTS],
+          [
+            limit,
+            MAX_OUTBOX_ATTEMPTS,
+            QUEUE_NAMES.AGENT_RUNS,
+            this.configService.agentRunsQueueName,
+          ],
         );
         await client.query("COMMIT");
         claimed = result.rows;

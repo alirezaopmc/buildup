@@ -33,6 +33,8 @@ let mockBaseUrl: string;
 let mockModelsMode: "ok" | "not_found" | "unauthorized" = "ok";
 let lastChatAuthHeader = "";
 let lastChatModel = "";
+let holdResponse: http.ServerResponse | undefined;
+let testReply: string | null = null;
 
 let appPrivateBlocked: INestApplication;
 let blockedBaseUrl: string;
@@ -107,6 +109,17 @@ beforeAll(async () => {
       req.on("end", () => {
         const parsed = JSON.parse(body) as { model?: string };
         lastChatModel = parsed.model ?? "";
+        if (testReply === "hang") {
+          holdResponse = res;
+          return;
+        }
+        if (testReply === "rate_limit") {
+          res.writeHead(429, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({ error: { message: "private provider details" } }),
+          );
+          return;
+        }
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
@@ -119,7 +132,7 @@ beforeAll(async () => {
                 index: 0,
                 message: {
                   role: "assistant",
-                  content: `Hello from ${lastChatModel}!`,
+                  content: testReply ?? `Hello from ${lastChatModel}!`,
                 },
                 finish_reason: "stop",
               },
@@ -452,4 +465,77 @@ describe("Per-user OpenAI-compatible LLM settings", () => {
     );
     expect(cpCheck.rows[0]?.count).toBe("0");
   }, 20_000);
+
+  it("rejects empty and simulated replies, stops a stalled provider, and recovers in the same conversation", async () => {
+    const token = userAToken;
+    const conv = await apiJson<{ id: string }>(baseUrl, "/conversations", {
+      method: "POST",
+      token,
+      body: { title: "Recovery" },
+    });
+    const start = async () => {
+      const result = await apiJson<{ runId: string }>(
+        baseUrl,
+        `/conversations/${conv.data.id}/runs`,
+        {
+          method: "POST",
+          token,
+          body: { message: "Check totals" },
+        },
+      );
+      expect(result.status).toBe(202);
+      return result.data.runId;
+    };
+    const terminal = async (id: string) =>
+      waitFor(async () => {
+        const result = await apiJson<{
+          status: string;
+          error: { code: string } | null;
+          graphThreadId: string;
+        }>(baseUrl, `/runs/${id}`, { token });
+        return ["completed", "failed", "cancelled"].includes(result.data.status)
+          ? result.data
+          : null;
+      });
+    try {
+      for (const [reply, code] of [
+        [" ", "INVALID_MODEL_RESPONSE"],
+        ["Mock assistant response: Check totals", "INVALID_MODEL_RESPONSE"],
+        ["rate_limit", "RATE_LIMIT"],
+      ] as const) {
+        testReply = reply;
+        const failed = await terminal(await start());
+        expect(failed.status).toBe("failed");
+        expect(failed.error?.code).toBe(code);
+        expect(JSON.stringify(failed.error)).not.toContain(
+          "private provider details",
+        );
+      }
+      testReply = "hang";
+      const id = await start();
+      await waitFor(async () => holdResponse ?? null);
+      const stopped = await apiJson<{ status: string }>(
+        baseUrl,
+        `/runs/${id}/cancel`,
+        { method: "POST", token },
+      );
+      expect(stopped.data.status).toBe("cancelled");
+      const previous = await terminal(id);
+      testReply = null;
+      const success = await terminal(await start());
+      expect(success.status).toBe("completed");
+      expect(success.graphThreadId).not.toBe(previous.graphThreadId);
+      const answers = await pool.query(
+        "SELECT content FROM messages WHERE conversation_id=$1 AND role='assistant'",
+        [conv.data.id],
+      );
+      expect(answers.rows).toHaveLength(1);
+      expect(answers.rows[0].content[0].text).toContain(
+        "Hello from manual-override-model!",
+      );
+    } finally {
+      holdResponse?.destroy();
+      testReply = null;
+    }
+  }, 30_000);
 });

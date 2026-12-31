@@ -791,6 +791,7 @@ describe("Phase 1 agent-worker primitives", () => {
       );
 
       await workerService.handleJob({
+        mock: true,
         kind: "start",
         runId: expiredFixture.runId,
         conversationId: expiredFixture.conversationId,
@@ -897,6 +898,7 @@ describe("Phase 1 agent-worker primitives", () => {
       );
 
       await workerService.handleJob({
+        mock: true,
         kind: "resume",
         runId: resumeFixture.runId,
         conversationId: resumeFixture.conversationId,

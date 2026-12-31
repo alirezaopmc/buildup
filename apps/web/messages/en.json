@@ -490,6 +490,7 @@
       "cancelling": "Cancelling...",
       "cancelledToast": "Cancellation requested.",
       "cancelledDoneToast": "Run cancelled.",
+      "slow": "This is taking longer than usual. You can stop and retry, or draft your next message while you wait.",
       "cancelledNotice": "This run was cancelled.",
       "statuses": {
         "queued": "Queued",
@@ -588,9 +589,14 @@
       "createConversation": "Failed to create conversation.",
       "deleteConversation": "Failed to delete conversation.",
       "sendMessage": "Failed to send message.",
-      "cancelRun": "Failed to cancel run.",
-      "runFailed": "Agent run failed.",
-      "streamDisconnected": "Live event stream disconnected."
+      "cancelRun": "Couldn’t confirm the stop. Check your connection and press Stop again.",
+      "runFailed": "The assistant couldn’t finish the request. Retry or send a new message.",
+      "streamDisconnected": "Live updates are unavailable. Reconnect to check progress or stop the request.",
+      "modelConfig": "Check the model, API URL and API key in Settings, then retry.",
+      "timeout": "The request timed out. Retry or send a new message.",
+      "busy": "The model is busy. Wait a moment and retry.",
+      "invalidResponse": "The model returned no usable answer. Please retry.",
+      "sessionExpired": "The browser session ended. Retry to open a new session."
     }
   },
   "mcpSettings": {

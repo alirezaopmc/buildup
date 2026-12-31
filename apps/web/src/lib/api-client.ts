@@ -133,6 +133,7 @@ export async function apiFetch<T>(
     );
   }
 
+  init.signal?.throwIfAborted();
   return parsedBody as T;
 }
 
@@ -344,6 +345,7 @@ export function discoverLlmModels(
 export function listConversations(): Promise<Conversation[]> {
   return apiFetch<Conversation[]>("/conversations", {
     method: "GET",
+    signal: AbortSignal.timeout(10_000),
   });
 }
 
@@ -352,6 +354,7 @@ export function createConversation(
 ): Promise<Conversation> {
   return apiFetch<Conversation>("/conversations", {
     method: "POST",
+    signal: AbortSignal.timeout(12_000),
     body: JSON.stringify(body),
   });
 }
@@ -372,6 +375,7 @@ export function listConversationMessages(
     `/conversations/${encodeURIComponent(conversationId)}/messages`,
     {
       method: "GET",
+      signal: AbortSignal.timeout(10_000),
     },
   );
 }
@@ -384,6 +388,7 @@ export function startConversationRun(
     `/conversations/${encodeURIComponent(conversationId)}/runs`,
     {
       method: "POST",
+      signal: AbortSignal.timeout(12_000),
       body: JSON.stringify(body),
     },
   );
@@ -392,6 +397,7 @@ export function startConversationRun(
 export function getRunDetail(runId: string): Promise<AgentRunDetail> {
   return apiFetch<AgentRunDetail>(`/runs/${encodeURIComponent(runId)}`, {
     method: "GET",
+    signal: AbortSignal.timeout(10_000),
   });
 }
 
@@ -404,6 +410,7 @@ export function cancelRun(
     cancelRequested: true;
   }>(`/runs/${encodeURIComponent(runId)}/cancel`, {
     method: "POST",
+    signal: AbortSignal.timeout(12_000),
   });
 }
 
@@ -424,6 +431,7 @@ export function listRunInterrupts(runId: string): Promise<AgentInterrupt[]> {
     `/runs/${encodeURIComponent(runId)}/interrupts`,
     {
       method: "GET",
+      signal: AbortSignal.timeout(10_000),
     },
   );
 }
@@ -436,6 +444,7 @@ export function respondInterrupt(
     `/interrupts/${encodeURIComponent(interruptId)}/respond`,
     {
       method: "POST",
+      signal: AbortSignal.timeout(12_000),
       body: JSON.stringify(body),
     },
   );
@@ -449,6 +458,7 @@ export function respondSecretInterrupt(
     `/interrupts/${encodeURIComponent(interruptId)}/secret-response`,
     {
       method: "POST",
+      signal: AbortSignal.timeout(45_000),
       body: JSON.stringify(body),
     },
   );
@@ -459,6 +469,7 @@ export function cancelInterrupt(interruptId: string): Promise<AgentInterrupt> {
     `/interrupts/${encodeURIComponent(interruptId)}/cancel`,
     {
       method: "POST",
+      signal: AbortSignal.timeout(12_000),
     },
   );
 }
