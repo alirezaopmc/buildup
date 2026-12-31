@@ -54,6 +54,10 @@ export class AppConfigService {
     return this.config.redisUrl;
   }
 
+  get agentRunsQueueName(): string {
+    return this.config.agentRunsQueueName;
+  }
+
   get openaiBaseUrl(): string | undefined {
     return this.config.openaiBaseUrl;
   }

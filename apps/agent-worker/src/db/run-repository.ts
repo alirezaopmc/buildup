@@ -873,6 +873,100 @@ export class RunRepository {
     }
   }
 
+  async failOrCancelAbandonedRun(
+    runId: string,
+    error: { code: string; message: string },
+  ): Promise<{
+    transitioned: boolean;
+    status?: "failed" | "cancelled";
+    conversationId?: string;
+    cancelledInterrupts: Array<{ id: string; type: string }>;
+  }> {
+    const safeError = redactRecord(error);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const runRes = await client.query<{
+        id: string;
+        conversation_id: string;
+        status: "failed" | "cancelled";
+      }>(
+        `
+          UPDATE agent_runs
+          SET status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE 'failed' END,
+              error = CASE WHEN cancel_requested_at IS NOT NULL THEN error ELSE $2::jsonb END,
+              completed_at = NOW(),
+              lease_owner = NULL,
+              lease_expires_at = NULL,
+              updated_at = NOW()
+          WHERE id = $1
+            AND status IN ('running', 'resuming')
+            AND (lease_owner IS NULL OR lease_expires_at < NOW())
+          RETURNING id, conversation_id, status
+        `,
+        [runId, JSON.stringify(safeError)],
+      );
+
+      const row = runRes.rows[0];
+      if (!row) {
+        await client.query("COMMIT");
+        return { transitioned: false, cancelledInterrupts: [] };
+      }
+
+      const toolStatus = row.status === "cancelled" ? "cancelled" : "failed";
+      const toolError =
+        row.status === "cancelled"
+          ? { code: "cancelled", message: "Run cancelled" }
+          : safeError;
+
+      await client.query(
+        `
+          UPDATE tool_executions
+          SET status = $2,
+              error = $3::jsonb,
+              completed_at = NOW()
+          WHERE run_id = $1
+            AND status IN ('pending', 'running')
+        `,
+        [runId, toolStatus, JSON.stringify(toolError)],
+      );
+
+      const interruptRes = await client.query<{ id: string; type: string }>(
+        `
+          UPDATE agent_interrupts
+          SET status = 'cancelled',
+              updated_at = NOW()
+          WHERE run_id = $1 AND status = 'pending'
+          RETURNING id, type
+        `,
+        [runId],
+      );
+
+      await client.query(
+        `
+          UPDATE conversations
+          SET active_run_id = NULL,
+              updated_at = NOW()
+          WHERE id = $1 AND active_run_id = $2
+        `,
+        [row.conversation_id, runId],
+      );
+
+      await client.query("COMMIT");
+      return {
+        transitioned: true,
+        status: row.status,
+        conversationId: row.conversation_id,
+        cancelledInterrupts: interruptRes.rows,
+      };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   async close(): Promise<void> {
     this.publisher.disconnect();
     await this.pool.end();

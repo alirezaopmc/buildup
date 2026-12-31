@@ -139,6 +139,20 @@ export class RunsService {
           return null;
         }
 
+        await tx
+          .update(toolExecutions)
+          .set({
+            status: "cancelled",
+            error: { code: "cancelled", message: "Run cancelled by user" },
+            completedAt: now,
+          })
+          .where(
+            and(
+              eq(toolExecutions.runId, runId),
+              inArray(toolExecutions.status, ["pending", "running"]),
+            ),
+          );
+
         const cancelledInterrupts = await tx
           .update(agentInterrupts)
           .set({ status: "cancelled", updatedAt: now })
@@ -152,16 +166,6 @@ export class RunsService {
             id: agentInterrupts.id,
             type: agentInterrupts.type,
           });
-
-        await tx
-          .update(toolExecutions)
-          .set({ status: "cancelled", completedAt: now })
-          .where(
-            and(
-              eq(toolExecutions.runId, runId),
-              inArray(toolExecutions.status, ["pending", "running"]),
-            ),
-          );
 
         await tx
           .update(conversations)

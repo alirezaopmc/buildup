@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import {
+  AgentRunsQueueNameSchema,
+  agentRuntimeSettings,
+  QUEUE_NAMES,
+} from "@buildup/shared";
 import dotenv from "dotenv";
 import { z } from "zod";
 
@@ -9,6 +14,9 @@ let envLoaded = false;
 const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   REDIS_URL: z.string().min(1).default("redis://127.0.0.1:6379"),
+  AGENT_RUNS_QUEUE_NAME: AgentRunsQueueNameSchema.default(
+    QUEUE_NAMES.AGENT_RUNS,
+  ),
   OPENAI_BASE_URL: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().default("gpt-6-luna"),
@@ -27,6 +35,7 @@ const EnvSchema = z.object({
 export interface AgentWorkerConfig {
   databaseUrl: string;
   redisUrl: string;
+  agentRunsQueueName: string;
   openaiBaseUrl?: string;
   openaiApiKey?: string;
   openaiModel: string;
@@ -97,11 +106,10 @@ export function loadAgentWorkerConfig(): AgentWorkerConfig {
   return {
     databaseUrl: d.DATABASE_URL,
     redisUrl: d.REDIS_URL,
+    ...agentRuntimeSettings(d),
     openaiBaseUrl: d.OPENAI_BASE_URL?.trim() || undefined,
     openaiApiKey: d.OPENAI_API_KEY?.trim() || undefined,
     openaiModel: d.OPENAI_MODEL,
-    llmMode:
-      d.LLM_MODE === "mock" && d.NODE_ENV !== "test" ? "auto" : d.LLM_MODE,
     workerId: d.WORKER_ID?.trim() || `agent-worker-${randomUUID().slice(0, 8)}`,
     leaseTtlMs: d.AGENT_LEASE_TTL_MS,
     concurrency: d.AGENT_CONCURRENCY,

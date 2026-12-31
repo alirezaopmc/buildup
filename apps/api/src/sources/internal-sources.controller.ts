@@ -80,6 +80,24 @@ export class InternalSourcesController {
     return this.sourcesService.listSources(parsed.data);
   }
 
+  @Get(":id/manifest")
+  @ApiOperation({
+    summary:
+      "Read the saved feature map (routes, backing endpoints, capabilities, docs) for a source",
+  })
+  getSourceManifest(
+    @Param("id") id: string,
+    @Query("userId") userId?: string,
+  ): Promise<SourceManifest> {
+    const parsed = UuidSchema.safeParse(userId);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        "Valid query parameter 'userId' is required",
+      );
+    }
+    return this.sourcesService.getManifest(parsed.data, id);
+  }
+
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({

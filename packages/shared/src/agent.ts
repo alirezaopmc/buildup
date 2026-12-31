@@ -6,6 +6,39 @@ export const QUEUE_NAMES = {
   BROWSER_JOBS: "browser-jobs",
 } as const;
 
+export const AgentRunsQueueNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(
+    /^[a-zA-Z0-9._-]+$/,
+    "AGENT_RUNS_QUEUE_NAME may only contain letters, numbers, '.', '_', and '-'",
+  );
+
+// Both processes must resolve the same queue, including when an integration
+// test provides a custom queue name on a shared Redis instance.
+export function agentRuntimeSettings(env: {
+  LLM_MODE: "auto" | "openai" | "mock";
+  NODE_ENV: string;
+  AGENT_RUNS_QUEUE_NAME: string;
+}) {
+  const mock = env.LLM_MODE === "mock";
+  if (mock && env.NODE_ENV !== "test") {
+    throw new Error(
+      "LLM_MODE=mock requires NODE_ENV=test. Set LLM_MODE=auto for live requests.",
+    );
+  }
+  return {
+    llmMode: env.LLM_MODE,
+    agentRunsQueueName: !mock
+      ? env.AGENT_RUNS_QUEUE_NAME
+      : env.AGENT_RUNS_QUEUE_NAME === QUEUE_NAMES.AGENT_RUNS
+        ? QUEUE_NAMES.MOCK_AGENT_RUNS
+        : `${env.AGENT_RUNS_QUEUE_NAME}-mock`,
+  };
+}
+
 export const DEFAULT_CONVERSATION_TITLE = "New conversation";
 export const DEFAULT_CONVERSATION_TITLES = [
   DEFAULT_CONVERSATION_TITLE,

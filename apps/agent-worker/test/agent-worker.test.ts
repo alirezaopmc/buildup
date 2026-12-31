@@ -27,7 +27,9 @@ import {
   generateConversationTitle,
   sanitizeConversationTitle,
 } from "../src/llm/model-provider.js";
+import { createLiveWorkerTools } from "../src/tools/live-tools.js";
 import { WorkerToolRegistry } from "../src/tools/registry.js";
+import { AgentWorkerService } from "../src/worker/agent-worker.service.js";
 
 const DATABASE_URL =
   process.env.DATABASE_URL ??
@@ -249,6 +251,7 @@ describe("Phase 1 agent-worker primitives", () => {
     const mockConfig: AgentWorkerConfig = {
       databaseUrl: DATABASE_URL,
       redisUrl: REDIS_URL,
+      agentRunsQueueName: "agent-runs-test-unit",
       openaiModel: "mock",
       llmMode: "mock",
       workerId: "test-worker",
@@ -724,6 +727,424 @@ describe("Phase 1 agent-worker primitives", () => {
       expect(secondCancel.transitioned).toBe(false);
     } finally {
       await fixture.cleanup();
+    }
+  });
+
+  it("finalizes abandoned running runs without touching actively leased runs", async () => {
+    const activeFixture = await createTestUserAndRun();
+    const expiredFixture = await createTestUserAndRun();
+    const cancelledFixture = await createTestUserAndRun();
+    const resumeFixture = await createTestUserAndRun();
+    const workerService = new AgentWorkerService({
+      databaseUrl: DATABASE_URL,
+      redisUrl: REDIS_URL,
+      agentRunsQueueName: `agent-runs-test-${randomUUID().slice(0, 8)}`,
+      openaiModel: "mock-model",
+      llmMode: "mock",
+      workerId: "recovery-test-worker",
+      leaseTtlMs: 30_000,
+      concurrency: 1,
+      maxToolIterations: 5,
+      allowPrivateLlmEndpoints: false,
+      nodeEnv: "test",
+    });
+
+    try {
+      // 1. Actively leased running run must NOT be finalized
+      await pool.query(
+        `UPDATE agent_runs
+         SET status = 'running', lease_owner = 'live-worker', lease_expires_at = NOW() + INTERVAL '30 seconds'
+         WHERE id = $1`,
+        [activeFixture.runId],
+      );
+      const activeResult = await repo.failOrCancelAbandonedRun(
+        activeFixture.runId,
+        { code: "worker_interrupted", message: "Worker stopped" },
+      );
+      expect(activeResult.transitioned).toBe(false);
+
+      // 2. Expired running run handled via AgentWorkerService.handleJob
+      await pool.query(
+        `UPDATE conversations SET active_run_id = $1 WHERE id = $2`,
+        [expiredFixture.runId, expiredFixture.conversationId],
+      );
+      await pool.query(
+        `UPDATE agent_runs
+         SET status = 'running', lease_owner = 'dead-worker', lease_expires_at = NOW() - INTERVAL '5 seconds'
+         WHERE id = $1`,
+        [expiredFixture.runId],
+      );
+      await pool.query(
+        `INSERT INTO tool_executions (run_id, tool_name, tool_source, idempotency_key, status, started_at)
+         VALUES ($1, 'browser.click', 'browser', $2, 'running', NOW())`,
+        [expiredFixture.runId, `idem-${randomUUID()}`],
+      );
+      await pool.query(
+        `INSERT INTO agent_interrupts (run_id, conversation_id, user_id, idempotency_key, type, status, title, input_schema, expires_at)
+         VALUES ($1, $2, $3, $4, 'approval', 'pending', 'Confirm', '{"fields":[]}'::jsonb, NOW() + INTERVAL '60 seconds')`,
+        [
+          expiredFixture.runId,
+          expiredFixture.conversationId,
+          expiredFixture.userId,
+          `int-${randomUUID()}`,
+        ],
+      );
+
+      await workerService.handleJob({
+        mock: true,
+        kind: "start",
+        runId: expiredFixture.runId,
+        conversationId: expiredFixture.conversationId,
+        userId: expiredFixture.userId,
+        graphThreadId: `conv:${expiredFixture.conversationId}`,
+      });
+
+      const expRun = await pool.query<{
+        status: string;
+        lease_owner: string | null;
+        lease_expires_at: Date | null;
+        error: { code?: string } | null;
+      }>(
+        "SELECT status, lease_owner, lease_expires_at, error FROM agent_runs WHERE id = $1",
+        [expiredFixture.runId],
+      );
+      expect(expRun.rows[0]?.status).toBe("failed");
+      expect(expRun.rows[0]?.lease_owner).toBeNull();
+      expect(expRun.rows[0]?.lease_expires_at).toBeNull();
+      expect(expRun.rows[0]?.error?.code).toBe("worker_interrupted");
+
+      const expConv = await pool.query<{ active_run_id: string | null }>(
+        "SELECT active_run_id FROM conversations WHERE id = $1",
+        [expiredFixture.conversationId],
+      );
+      expect(expConv.rows[0]?.active_run_id).toBeNull();
+
+      const expTool = await pool.query<{ status: string }>(
+        "SELECT status FROM tool_executions WHERE run_id = $1",
+        [expiredFixture.runId],
+      );
+      expect(expTool.rows[0]?.status).toBe("failed");
+
+      const expInt = await pool.query<{ status: string }>(
+        "SELECT status FROM agent_interrupts WHERE run_id = $1",
+        [expiredFixture.runId],
+      );
+      expect(expInt.rows[0]?.status).toBe("cancelled");
+
+      const expEvents = await pool.query<{
+        event_type: string;
+        payload: { code?: string; reason?: string };
+      }>(
+        "SELECT event_type, payload FROM agent_events WHERE run_id = $1 ORDER BY sequence ASC",
+        [expiredFixture.runId],
+      );
+      expect(expEvents.rows.map((e) => e.event_type)).toEqual([
+        "interrupt.cancelled",
+        "run.failed",
+      ]);
+      expect(expEvents.rows[1]?.payload.code).toBe("worker_interrupted");
+
+      // 3. Expired running run with cancel_requested_at becomes cancelled
+      await pool.query(
+        `UPDATE agent_runs
+         SET status = 'running',
+             lease_owner = 'dead-worker',
+             lease_expires_at = NOW() - INTERVAL '5 seconds',
+             cancel_requested_at = NOW()
+         WHERE id = $1`,
+        [cancelledFixture.runId],
+      );
+      await pool.query(
+        `INSERT INTO tool_executions (run_id, tool_name, tool_source, idempotency_key, status, started_at)
+         VALUES ($1, 'browser.navigate', 'browser', $2, 'running', NOW())`,
+        [cancelledFixture.runId, `idem-${randomUUID()}`],
+      );
+
+      const cancelResult = await repo.failOrCancelAbandonedRun(
+        cancelledFixture.runId,
+        { code: "worker_interrupted", message: "Worker stopped" },
+      );
+      expect(cancelResult.transitioned).toBe(true);
+      expect(cancelResult.status).toBe("cancelled");
+
+      const cancelledTool = await pool.query<{ status: string }>(
+        "SELECT status FROM tool_executions WHERE run_id = $1",
+        [cancelledFixture.runId],
+      );
+      expect(cancelledTool.rows[0]?.status).toBe("cancelled");
+
+      // 4. Stalled resume job whose interrupt was already marked completed still finalizes abandoned run
+      await pool.query(
+        `UPDATE conversations SET active_run_id = $1 WHERE id = $2`,
+        [resumeFixture.runId, resumeFixture.conversationId],
+      );
+      await pool.query(
+        `UPDATE agent_runs
+         SET status = 'running', lease_owner = 'dead-worker', lease_expires_at = NOW() - INTERVAL '5 seconds'
+         WHERE id = $1`,
+        [resumeFixture.runId],
+      );
+      const completedIntId = randomUUID();
+      await pool.query(
+        `INSERT INTO agent_interrupts (id, run_id, conversation_id, user_id, idempotency_key, type, status, title, input_schema, expires_at)
+         VALUES ($1, $2, $3, $4, $5, 'credential', 'completed', 'Login', '{"fields":[]}'::jsonb, NOW() + INTERVAL '60 seconds')`,
+        [
+          completedIntId,
+          resumeFixture.runId,
+          resumeFixture.conversationId,
+          resumeFixture.userId,
+          `int-${randomUUID()}`,
+        ],
+      );
+
+      await workerService.handleJob({
+        mock: true,
+        kind: "resume",
+        runId: resumeFixture.runId,
+        conversationId: resumeFixture.conversationId,
+        userId: resumeFixture.userId,
+        graphThreadId: `conv:${resumeFixture.conversationId}`,
+        interruptId: completedIntId,
+      });
+
+      const resRun = await pool.query<{ status: string }>(
+        "SELECT status FROM agent_runs WHERE id = $1",
+        [resumeFixture.runId],
+      );
+      expect(resRun.rows[0]?.status).toBe("failed");
+    } finally {
+      await workerService.stop();
+      await activeFixture.cleanup();
+      await expiredFixture.cleanup();
+      await cancelledFixture.cleanup();
+      await resumeFixture.cleanup();
+    }
+  });
+
+  it("hashes long toolCallIds so tool_executions.idempotency_key stays within varchar(255)", async () => {
+    const fixture = await createTestUserAndRun();
+    try {
+      const registry = new WorkerToolRegistry(repo);
+      const longToolCallId = `call_12492566990181884170__thought__${"A".repeat(420)}`;
+      let step = 0;
+
+      const model: AgentChatModel = {
+        name: "test-long-tool-call-id",
+        async invoke() {
+          step += 1;
+          if (step === 1) {
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: longToolCallId,
+                  name: "workspace.get_current_time",
+                  args: {},
+                },
+              ],
+            });
+          }
+          return new AIMessage({ content: "Done." });
+        },
+      };
+
+      const graph = buildAgentGraph({
+        repository: repo,
+        toolRegistry: registry,
+        model,
+        checkpointer: new MemorySaver() as unknown as PostgresSaver,
+        maxToolIterations: 5,
+        getSignal: () => new AbortController().signal,
+      });
+
+      const result = await graph.invoke(
+        {
+          conversationId: fixture.conversationId,
+          runId: fixture.runId,
+          userId: fixture.userId,
+          messages: [new HumanMessage("Check time")],
+          iteration: 0,
+          status: "running",
+        },
+        { configurable: { thread_id: `test-long-id-${randomUUID()}` } },
+      );
+
+      expect(result.status).toBe("completed");
+      const rows = await pool.query<{
+        idempotency_key: string;
+        status: string;
+      }>(
+        "SELECT idempotency_key, status FROM tool_executions WHERE run_id = $1",
+        [fixture.runId],
+      );
+      expect(rows.rows.length).toBe(1);
+      expect(rows.rows[0]?.status).toBe("completed");
+      expect((rows.rows[0]?.idempotency_key ?? "").length).toBeLessThanOrEqual(
+        255,
+      );
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("clears activeBrowserSessionId when a browser tool fails on an errored session", async () => {
+    const fixture = await createTestUserAndRun();
+    try {
+      const staleSessionId = randomUUID();
+      const registry = new WorkerToolRegistry(repo).cloneWithExtraTools([
+        {
+          id: "browser.extract_table",
+          name: "browser.extract_table",
+          description: "Stub extract_table that simulates HTTP 409 error",
+          source: "browser",
+          tier: "read",
+          timeoutMs: 5_000,
+          inputSchema: z.object({}),
+          execute: async () => {
+            throw new Error(
+              'Browser command extract_table failed: HTTP 409 {"message":"Browser session is not accepting commands in status \\"error\\"","error":"Conflict","statusCode":409}',
+            );
+          },
+        },
+      ]);
+
+      let step = 0;
+      const model: AgentChatModel = {
+        name: "test-stale-browser-session",
+        async invoke(messages) {
+          step += 1;
+          if (step === 1) {
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_extract_stale",
+                  name: "browser.extract_table",
+                  args: {},
+                },
+              ],
+            });
+          }
+          const last = messages[messages.length - 1];
+          expect(String(last?.content)).toContain('"sessionUnavailable":true');
+          return new AIMessage({ content: "Need to reopen browser." });
+        },
+      };
+
+      const graph = buildAgentGraph({
+        repository: repo,
+        toolRegistry: registry,
+        model,
+        checkpointer: new MemorySaver() as unknown as PostgresSaver,
+        maxToolIterations: 5,
+        getSignal: () => new AbortController().signal,
+      });
+
+      const result = await graph.invoke(
+        {
+          conversationId: fixture.conversationId,
+          runId: fixture.runId,
+          userId: fixture.userId,
+          activeBrowserSessionId: staleSessionId,
+          messages: [new HumanMessage("Extract table")],
+          iteration: 0,
+          status: "running",
+        },
+        { configurable: { thread_id: `test-stale-sess-${randomUUID()}` } },
+      );
+
+      expect(result.status).toBe("completed");
+      expect(result.activeBrowserSessionId).toBeNull();
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("workspace.get_source_map fetches the saved source manifest via internal API", async () => {
+    const sourceId = randomUUID();
+    const userId = randomUUID();
+    const originalFetch = globalThis.fetch;
+    let requestedUrl = "";
+    let requestedSecret = "";
+
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      requestedUrl = String(input);
+      requestedSecret = new Headers(init?.headers).get("x-worker-secret") ?? "";
+      return new Response(
+        JSON.stringify({
+          sourceId,
+          packId: "web-dynamic",
+          version: "1.0.1",
+          name: { fa: "فرایتو", en: "Fryto" },
+          baseUrl: "https://example.test",
+          timezone: "Asia/Tehran",
+          defaultCurrency: "TOMAN",
+          authType: "user_pass",
+          readOnly: true,
+          routes: [
+            {
+              routeId: "transactions",
+              pathPattern: "/finance/transactions",
+              label: { fa: "تراکنش‌ها", en: "Transactions" },
+              queryParams: ["status"],
+              requiresAuth: true,
+              backingEndpoints: ["/api/v1/entries"],
+            },
+          ],
+          capabilities: [
+            {
+              capabilityId: "list_entries",
+              title: { fa: "ورودی‌ها", en: "Entries" },
+              description: "List entries",
+              mutating: false,
+              httpMethod: "GET",
+              endpointPath: "/api/v1/entries",
+              itemsPath: "items",
+              parameters: [],
+              unit: "TOMAN",
+              cacheTtlSeconds: 300,
+              recommendedWidgets: ["data_table"],
+            },
+          ],
+          docs: [],
+          examplePrompts: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const tools = createLiveWorkerTools(
+        "http://127.0.0.1:10076/api",
+        "secret-123",
+      );
+      const getSourceMapTool = tools.find(
+        (tool) => tool.id === "workspace.get_source_map",
+      );
+      expect(getSourceMapTool).toBeDefined();
+
+      const output = await getSourceMapTool?.execute(
+        { sourceId },
+        {
+          runId: randomUUID(),
+          userId,
+          signal: new AbortController().signal,
+        },
+      );
+
+      expect(requestedUrl).toBe(
+        `http://127.0.0.1:10076/api/internal/sources/${sourceId}/manifest?userId=${userId}`,
+      );
+      expect(requestedSecret).toBe("secret-123");
+      expect(output?.sourceId).toBe(sourceId);
+      expect(output?.version).toBe("1.0.1");
+      expect((output?.routes as unknown[])?.length).toBe(1);
+      expect((output?.capabilities as unknown[])?.length).toBe(1);
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 });

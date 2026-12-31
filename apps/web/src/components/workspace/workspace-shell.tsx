@@ -28,6 +28,7 @@ import {
   ExternalLinkIcon,
   GlobeAltIcon,
   HomeIcon,
+  PaintBrushIcon,
   PlusIcon,
   RectangleStackIcon,
   XMarkIcon,
@@ -108,6 +109,7 @@ function WorkspaceNavItems({
   const tPages = useTranslations("pages");
   const tSources = useTranslations("sources");
   const tAssistant = useTranslations("assistant");
+  const tDemoAgent = useTranslations("demoAgent");
   const { sources, pages, setCreatePageOpen, setAddSourceOpen } =
     useWorkspace();
 
@@ -117,6 +119,7 @@ function WorkspaceNavItems({
   const isAssistantRoute =
     pathname.startsWith("/workspace/agent") ||
     pathname.startsWith("/workspace/assistant");
+  const isDemoAgentRoute = pathname.startsWith("/workspace/demo-agent");
 
   const pageSubItems = useMemo(
     () => [
@@ -181,13 +184,22 @@ function WorkspaceNavItems({
       />
 
       {!isPagesRoute && (
-        <NavMenuLink
-          href="/workspace/agent"
-          label={tAssistant("title")}
-          icon={BoltIcon}
-          active={isAssistantRoute}
-          onNavigate={onNavigate}
-        />
+        <>
+          <NavMenuLink
+            href="/workspace/agent"
+            label={tAssistant("title")}
+            icon={BoltIcon}
+            active={isAssistantRoute}
+            onNavigate={onNavigate}
+          />
+          <NavMenuLink
+            href="/workspace/demo-agent"
+            label={tDemoAgent("navLabel")}
+            icon={PaintBrushIcon}
+            active={isDemoAgentRoute}
+            onNavigate={onNavigate}
+          />
+        </>
       )}
 
       <NavMenuSection
@@ -302,6 +314,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const tPages = useTranslations("pages");
   const tSources = useTranslations("sources");
   const tAssistant = useTranslations("assistant");
+  const tDemoAgent = useTranslations("demoAgent");
   const tCommon = useTranslations("common");
   const pathname = usePathname();
   const router = useRouter();
@@ -334,6 +347,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const isAssistantRoute =
     pathname.startsWith("/workspace/agent") ||
     pathname.startsWith("/workspace/assistant");
+  const isDemoAgentRoute = pathname.startsWith("/workspace/demo-agent");
+  const isFullHeightChatRoute = isAssistantRoute || isDemoAgentRoute;
 
   const shortSourceName = useMemo(() => {
     if (!activeSource) return null;
@@ -375,11 +390,11 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
   const isPagesRoute = isPagesPath(pathname);
   const activeTabId = useMemo(() => {
-    if (isAssistantRoute) return "assistant";
+    if (isFullHeightChatRoute) return "assistant";
     if (isPagesRoute) return "pages";
     if (pathname.startsWith("/workspace/sources")) return "source";
     return "overview";
-  }, [isAssistantRoute, isPagesRoute, pathname]);
+  }, [isFullHeightChatRoute, isPagesRoute, pathname]);
 
   const tabItems: MobileBottomTabItem[] = useMemo(
     () =>
@@ -437,6 +452,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   }
 
   const pageHeaderTitle = useMemo(() => {
+    if (isDemoAgentRoute) return tDemoAgent("title");
     if (isAssistantRoute) return tAssistant("title");
     if (pathname === "/workspace/sources") return tSources("title");
     if (pathname.startsWith("/workspace/sources/")) {
@@ -456,11 +472,13 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     return tWs("tabs.overview");
   }, [
     isAssistantRoute,
+    isDemoAgentRoute,
     locale,
     pages,
     pathname,
     sources,
     tAssistant,
+    tDemoAgent,
     tPages,
     tSources,
     tWs,
@@ -558,7 +576,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               </Button>
             )}
 
-            {!isAssistantRoute && !isPagesRoute ? (
+            {!isFullHeightChatRoute && !isPagesRoute ? (
               <Button
                 asChild
                 variant="outline"
@@ -577,14 +595,14 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         <div className="flex min-w-0 flex-1">
           <main
             className={
-              isAssistantRoute
+              isFullHeightChatRoute
                 ? "min-w-0 flex-1 overflow-hidden p-0"
                 : "min-w-0 flex-1 px-3.5 py-3 pb-24 sm:px-6 sm:py-5 lg:pb-8"
             }
           >
             <div
               className={
-                isAssistantRoute
+                isFullHeightChatRoute
                   ? "h-[calc(100dvh-7rem-env(safe-area-inset-bottom,0px))] w-full lg:h-[calc(100dvh-3.5rem)]"
                   : "mx-auto w-full max-w-6xl"
               }

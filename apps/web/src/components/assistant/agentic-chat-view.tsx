@@ -106,6 +106,8 @@ function runErrorKey(code: unknown) {
   switch (code) {
     case "LLM_CONFIG_REQUIRED":
       return "errors.modelConfig";
+    case "lease_expired":
+    case "worker_interrupted":
     case "RUN_TIMEOUT":
       return "errors.timeout";
     case "RATE_LIMIT":

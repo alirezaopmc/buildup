@@ -1,5 +1,5 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
-import { and, eq, inArray, lte, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 
 import {
   type ReconcileWorkersResponse,
@@ -16,8 +16,17 @@ import {
   conversations,
   toolExecutions,
 } from "../db/schema.js";
-
 import { EventsService } from "../events/events.service.js";
+
+const ABANDONED_RUN_ERROR = {
+  code: "lease_expired",
+  message: "Run lease expired and was swept by maintenance",
+};
+
+const RUN_TIMEOUT_ERROR = {
+  code: "RUN_TIMEOUT",
+  message: "The request timed out. Please retry.",
+};
 
 export interface MaintenanceSweepResult {
   workers: ReconcileWorkersResponse;
@@ -130,28 +139,30 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
         const rows = await tx
           .update(agentRuns)
           .set({
-            status: "failed",
+            status: sql<string>`CASE WHEN ${agentRuns.cancelRequestedAt} IS NOT NULL THEN 'cancelled' ELSE 'failed' END`,
             completedAt: now,
             leaseOwner: null,
             leaseExpiresAt: null,
-            error: {
-              code: "RUN_TIMEOUT",
-              message: "The request timed out. Please retry.",
-            },
+            error: sql<Record<string, unknown> | null>`CASE
+                WHEN ${agentRuns.cancelRequestedAt} IS NOT NULL THEN ${agentRuns.error}
+                WHEN ${agentRuns.status} IN ('running', 'resuming') THEN ${JSON.stringify(ABANDONED_RUN_ERROR)}::jsonb
+                ELSE ${JSON.stringify(RUN_TIMEOUT_ERROR)}::jsonb END`,
             updatedAt: now,
           })
           .where(
             or(
               and(
-                eq(agentRuns.status, "running"),
-                sql`COALESCE(${agentRuns.leaseExpiresAt}, ${agentRuns.updatedAt}) < NOW() - INTERVAL '30 seconds'`,
+                inArray(agentRuns.status, ["running", "resuming"]),
+                or(
+                  sql`${agentRuns.leaseExpiresAt} < NOW() - INTERVAL '1 minute'`,
+                  and(
+                    isNull(agentRuns.leaseExpiresAt),
+                    sql`${agentRuns.updatedAt} < NOW() - INTERVAL '1 minute'`,
+                  ),
+                ),
               ),
               and(
-                inArray(agentRuns.status, [
-                  "queued",
-                  "resuming",
-                  "waiting_for_browser",
-                ]),
+                inArray(agentRuns.status, ["queued", "waiting_for_browser"]),
                 sql`${agentRuns.updatedAt} < NOW() - INTERVAL '2 minutes'`,
               ),
               and(
@@ -166,18 +177,53 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
           .returning({
             id: agentRuns.id,
             conversationId: agentRuns.conversationId,
+            status: agentRuns.status,
+            error: agentRuns.error,
           });
 
+        const swept: Array<{
+          id: string;
+          conversationId: string;
+          status: string;
+          error: Record<string, unknown> | null;
+          cancelledInterrupts: Array<{ id: string; type: string }>;
+        }> = [];
+
         for (const run of rows) {
+          const isCancelled = run.status === "cancelled";
           await tx
             .update(toolExecutions)
-            .set({ status: "failed", completedAt: now })
+            .set({
+              status: isCancelled ? "cancelled" : "failed",
+              error: isCancelled
+                ? { code: "cancelled", message: "Run cancelled" }
+                : run.error,
+              completedAt: now,
+            })
             .where(
               and(
                 eq(toolExecutions.runId, run.id),
                 inArray(toolExecutions.status, ["pending", "running"]),
               ),
             );
+
+          const cancelledInterrupts = await tx
+            .update(agentInterrupts)
+            .set({
+              status: "cancelled",
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(agentInterrupts.runId, run.id),
+                inArray(agentInterrupts.status, ["pending", "validating"]),
+              ),
+            )
+            .returning({
+              id: agentInterrupts.id,
+              type: agentInterrupts.type,
+            });
+
           await tx
             .update(conversations)
             .set({
@@ -190,22 +236,57 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
                 eq(conversations.activeRunId, run.id),
               ),
             );
+
+          swept.push({
+            id: run.id,
+            conversationId: run.conversationId,
+            status: run.status,
+            error: run.error,
+            cancelledInterrupts,
+          });
         }
 
-        return rows;
+        return swept;
       });
 
       for (const run of abandonedRuns) {
-        await this.eventsService.appendEvent({
-          conversationId: run.conversationId,
-          runId: run.id,
-          eventType: "run.failed",
-          payload: {
-            reason: "error",
-            code: "RUN_TIMEOUT",
-            message: "The request timed out. Please retry.",
-          },
-        });
+        try {
+          for (const interrupt of run.cancelledInterrupts) {
+            await this.eventsService.appendEvent({
+              conversationId: run.conversationId,
+              runId: run.id,
+              eventType: "interrupt.cancelled",
+              payload: {
+                interruptId: interrupt.id,
+                type: interrupt.type,
+              },
+            });
+          }
+
+          if (run.status === "cancelled") {
+            await this.eventsService.appendEvent({
+              conversationId: run.conversationId,
+              runId: run.id,
+              eventType: "run.failed",
+              payload: { reason: "cancelled", message: "Run cancelled" },
+            });
+          } else {
+            await this.eventsService.appendEvent({
+              conversationId: run.conversationId,
+              runId: run.id,
+              eventType: "run.failed",
+              payload: {
+                reason: "error",
+                ...run.error,
+              },
+            });
+          }
+        } catch (err) {
+          logStructured("warn", "maintenance.sweep.emit_failed", {
+            runId: run.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
 
       const result: MaintenanceSweepResult = {
