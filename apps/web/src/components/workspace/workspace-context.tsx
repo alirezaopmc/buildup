@@ -1,7 +1,6 @@
 "use client";
 
 import type {
-  AgentThreadSummary,
   AuthUser,
   DashboardPage,
   Locale,
@@ -31,25 +30,15 @@ export interface WorkspaceContextValue {
   activeSource: SourceSummary | null;
   activeManifest: SourceManifest | null;
   pages: DashboardPage[];
-  threads: AgentThreadSummary[];
-  threadsLoading: boolean;
-  activeThreadId: string | null;
   loading: boolean;
   error: string | null;
-  copilotOpen: boolean;
-  copilotSeedPrompt: string | null;
   createPageOpen: boolean;
   inspectorOpen: boolean;
   activePage: DashboardPage | null;
-  setActiveThreadId: (threadId: string | null) => void;
-  setCopilotOpen: (open: boolean) => void;
-  openCopilotWithPrompt: (prompt?: string) => void;
-  clearCopilotSeedPrompt: () => void;
+  openAssistant: (prompt?: string) => void;
   setCreatePageOpen: (open: boolean) => void;
   setInspectorOpen: (open: boolean) => void;
   refreshWorkspace: () => Promise<void>;
-  refreshThreads: () => Promise<void>;
-  deleteThread: (threadId: string) => Promise<boolean>;
   refreshSource: (sourceId: string) => Promise<SourceSummary | null>;
   createCustomPage: (title: string) => Promise<DashboardPage | null>;
   removeCustomPage: (pageId: string) => Promise<boolean>;
@@ -92,28 +81,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     null,
   );
   const [pages, setPages] = useState<DashboardPage[]>([]);
-  const [threads, setThreads] = useState<AgentThreadSummary[]>([]);
-  const [threadsLoading, setThreadsLoading] = useState(false);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [copilotOpen, setCopilotOpen] = useState(false);
-  const [copilotSeedPrompt, setCopilotSeedPrompt] = useState<string | null>(
-    null,
-  );
   const [createPageOpen, setCreatePageOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-
-  // Open Copilot side panel by default only on wide desktop screens (1440px+).
-  useEffect(() => {
-    if (
-      typeof window !== "undefined" &&
-      window.matchMedia("(min-width: 1280px)").matches
-    ) {
-      setCopilotOpen(true);
-    }
-  }, []);
 
   const refreshWorkspace = useCallback(async () => {
     setError(null);
@@ -121,15 +93,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const me = await apiClient.getMe();
       setUser(me);
 
-      const [sourceList, pageList, threadList] = await Promise.all([
+      const [sourceList, pageList] = await Promise.all([
         apiClient.listSources(),
         apiClient.listPages(),
-        apiClient.listAgentThreads().catch(() => [] as AgentThreadSummary[]),
       ]);
 
       setSources(sourceList);
       setPages(pageList);
-      setThreads(threadList);
 
       const primarySource = sourceList[0] ?? null;
       if (primarySource) {
@@ -177,62 +147,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     );
   }, [localizedPages, pathname]);
 
-  const refreshThreads = useCallback(async () => {
-    setThreadsLoading(true);
-    try {
-      const list = await apiClient.listAgentThreads();
-      setThreads(list);
-    } catch {
-      // Keep existing thread list on transient errors.
-    } finally {
-      setThreadsLoading(false);
-    }
-  }, []);
-
-  const deleteThread = useCallback(
-    async (threadId: string): Promise<boolean> => {
-      try {
-        await apiClient.deleteAgentThread(threadId);
-        setThreads((prev) => prev.filter((item) => item.id !== threadId));
-        setActiveThreadId((prev) => (prev === threadId ? null : prev));
-        toast({ title: tCopilot("threadDeletedToast") });
-        return true;
-      } catch (err) {
-        toast({
-          variant: "destructive",
-          title: err instanceof Error ? err.message : tCommon("error"),
-        });
-        return false;
-      }
-    },
-    [tCommon, tCopilot],
-  );
-
-  const openCopilotWithPrompt = useCallback(
+  const openAssistant = useCallback(
     (prompt?: string) => {
-      if (prompt) {
-        setCopilotSeedPrompt(prompt);
-      }
-      const isDesktopViewport =
-        typeof window !== "undefined" &&
-        window.matchMedia("(min-width: 1024px)").matches;
-      const onAssistantRoute = pathname.startsWith("/workspace/assistant");
-
-      if (onAssistantRoute) {
-        return;
-      }
-      if (isDesktopViewport) {
-        setCopilotOpen(true);
-      } else {
-        router.push("/workspace/assistant");
-      }
+      const trimmed = prompt?.trim();
+      router.push(
+        trimmed
+          ? `/workspace/agent?prompt=${encodeURIComponent(trimmed)}`
+          : "/workspace/agent",
+      );
     },
-    [pathname, router],
+    [router],
   );
-
-  const clearCopilotSeedPrompt = useCallback(() => {
-    setCopilotSeedPrompt(null);
-  }, []);
 
   const refreshSource = useCallback(async (sourceId: string) => {
     try {
@@ -364,25 +289,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       activeSource,
       activeManifest,
       pages: localizedPages,
-      threads,
-      threadsLoading,
-      activeThreadId,
       loading,
       error,
-      copilotOpen,
-      copilotSeedPrompt,
       createPageOpen,
       inspectorOpen,
       activePage,
-      setActiveThreadId,
-      setCopilotOpen,
-      openCopilotWithPrompt,
-      clearCopilotSeedPrompt,
+      openAssistant,
       setCreatePageOpen,
       setInspectorOpen,
       refreshWorkspace,
-      refreshThreads,
-      deleteThread,
       refreshSource,
       createCustomPage,
       removeCustomPage,
@@ -396,21 +311,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       activeSource,
       activeManifest,
       localizedPages,
-      threads,
-      threadsLoading,
-      activeThreadId,
       loading,
       error,
-      copilotOpen,
-      copilotSeedPrompt,
       createPageOpen,
       inspectorOpen,
       activePage,
-      openCopilotWithPrompt,
-      clearCopilotSeedPrompt,
+      openAssistant,
       refreshWorkspace,
-      refreshThreads,
-      deleteThread,
       refreshSource,
       createCustomPage,
       removeCustomPage,

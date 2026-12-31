@@ -1,20 +1,13 @@
 import type {
   AgentInterrupt,
   AgentRunDetail,
-  AgentRunRequest,
-  AgentRunResponse,
   AgentRunStatus,
-  AgentThread,
-  AgentThreadSummary,
   AuthResponse,
   AuthUser,
-  BrowserControlTransferResponse,
-  BrowserSession,
   CapabilityQueryRequest,
   CapabilityQueryResponse,
   ConnectMcpServerRequest,
   Conversation,
-  CreateBrowserSessionRequest,
   CreateConversationRequest,
   CreateMcpServerRequest,
   CreatePageRequest,
@@ -37,7 +30,6 @@ import type {
   StartRunResponse,
   UpdateWidgetRequest,
   UserLlmSettings,
-  ViewerTicketResponse,
 } from "@buildup/shared";
 
 export interface SourceDocResponse {
@@ -268,37 +260,6 @@ export function deleteWidget(pageId: string, widgetId: string): Promise<void> {
   );
 }
 
-export function runAgent(body: AgentRunRequest): Promise<AgentRunResponse> {
-  return apiFetch<AgentRunResponse>("/agent/run", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-}
-
-export function listAgentThreads(
-  sourceId?: string,
-): Promise<AgentThreadSummary[]> {
-  const query = sourceId ? `?sourceId=${encodeURIComponent(sourceId)}` : "";
-  return apiFetch<AgentThreadSummary[]>(`/agent/threads${query}`, {
-    method: "GET",
-  });
-}
-
-export function getAgentThread(threadId: string): Promise<AgentThread> {
-  return apiFetch<AgentThread>(
-    `/agent/threads/${encodeURIComponent(threadId)}`,
-    {
-      method: "GET",
-    },
-  );
-}
-
-export function deleteAgentThread(threadId: string): Promise<void> {
-  return apiFetch<void>(`/agent/threads/${encodeURIComponent(threadId)}`, {
-    method: "DELETE",
-  });
-}
-
 export function getLlmSettings(): Promise<UserLlmSettings> {
   return apiFetch<UserLlmSettings>("/llm-settings", {
     method: "GET",
@@ -451,83 +412,6 @@ export function cancelInterrupt(interruptId: string): Promise<AgentInterrupt> {
   );
 }
 
-export function createBrowserSession(
-  conversationId: string,
-  body: CreateBrowserSessionRequest = { controlOwner: "agent" },
-): Promise<BrowserSession> {
-  return apiFetch<BrowserSession>(
-    `/conversations/${encodeURIComponent(conversationId)}/browser-sessions`,
-    {
-      method: "POST",
-      body: JSON.stringify(body),
-    },
-  );
-}
-
-export function listConversationBrowserSessions(
-  conversationId: string,
-): Promise<BrowserSession[]> {
-  return apiFetch<BrowserSession[]>(
-    `/conversations/${encodeURIComponent(conversationId)}/browser-sessions`,
-    {
-      method: "GET",
-    },
-  );
-}
-
-export function getBrowserSession(sessionId: string): Promise<BrowserSession> {
-  return apiFetch<BrowserSession>(
-    `/browser-sessions/${encodeURIComponent(sessionId)}`,
-    {
-      method: "GET",
-    },
-  );
-}
-
-export function acquireBrowserControl(
-  sessionId: string,
-): Promise<BrowserControlTransferResponse> {
-  return apiFetch<BrowserControlTransferResponse>(
-    `/browser-sessions/${encodeURIComponent(sessionId)}/control/acquire`,
-    {
-      method: "POST",
-    },
-  );
-}
-
-export function releaseBrowserControl(
-  sessionId: string,
-): Promise<BrowserControlTransferResponse> {
-  return apiFetch<BrowserControlTransferResponse>(
-    `/browser-sessions/${encodeURIComponent(sessionId)}/control/release`,
-    {
-      method: "POST",
-    },
-  );
-}
-
-export function closeBrowserSession(
-  sessionId: string,
-): Promise<BrowserSession> {
-  return apiFetch<BrowserSession>(
-    `/browser-sessions/${encodeURIComponent(sessionId)}/close`,
-    {
-      method: "POST",
-    },
-  );
-}
-
-export function getBrowserViewerTicket(
-  sessionId: string,
-): Promise<ViewerTicketResponse> {
-  return apiFetch<ViewerTicketResponse>(
-    `/browser-sessions/${encodeURIComponent(sessionId)}/viewer`,
-    {
-      method: "GET",
-    },
-  );
-}
-
 export function listMcpServers(): Promise<McpServer[]> {
   return apiFetch<McpServer[]>("/mcp/servers", {
     method: "GET",
@@ -598,10 +482,6 @@ export const apiClient = {
   pinWidget,
   updateWidget,
   deleteWidget,
-  runAgent,
-  listAgentThreads,
-  getAgentThread,
-  deleteAgentThread,
   getLlmSettings,
   saveLlmSettings,
   deleteLlmSettings,
@@ -618,13 +498,6 @@ export const apiClient = {
   respondInterrupt,
   respondSecretInterrupt,
   cancelInterrupt,
-  createBrowserSession,
-  listConversationBrowserSessions,
-  getBrowserSession,
-  acquireBrowserControl,
-  releaseBrowserControl,
-  closeBrowserSession,
-  getBrowserViewerTicket,
   listMcpServers,
   createMcpServer,
   deleteMcpServer,

@@ -48,7 +48,6 @@ export interface InterruptCardProps {
   interrupt: AgentInterrupt;
   onUpdated: (interrupt: AgentInterrupt) => void;
   onSecretResult?: (result: SecretInterruptResponseResult) => void;
-  onOpenBrowser?: () => void;
 }
 
 const SECRET_TYPES = new Set<AgentInterrupt["type"]>(["credential", "otp"]);
@@ -112,7 +111,6 @@ export function InterruptCard({
   interrupt,
   onUpdated,
   onSecretResult,
-  onOpenBrowser,
 }: InterruptCardProps) {
   const t = useTranslations("assistant.interrupts");
 
@@ -602,19 +600,9 @@ export function InterruptCard({
 
             {interrupt.type === "browser_takeover" ||
             interrupt.type === "browser_resume" ? (
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span>{t("browserHint")}</span>
-                {onOpenBrowser ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={onOpenBrowser}
-                  >
-                    {t("openBrowser")}
-                  </Button>
-                ) : null}
-              </div>
+              <p className="text-xs text-muted-foreground">
+                {t("browserHint")}
+              </p>
             ) : null}
           </form>
         ) : null}

@@ -1,15 +1,14 @@
 import { setRequestLocale } from "next-intl/server";
-import { use } from "react";
 
-import { AssistantView } from "@/components/workspace/assistant-view";
+import { redirect } from "@/i18n/navigation";
 
-export default function AssistantThreadPage({
+export default async function AssistantThreadRedirectPage({
   params,
 }: {
   params: Promise<{ locale: string; threadId: string }>;
 }) {
-  const { locale, threadId } = use(params);
+  const { locale } = await params;
   setRequestLocale(locale);
 
-  return <AssistantView threadId={decodeURIComponent(threadId)} />;
+  redirect({ href: "/workspace/agent", locale });
 }

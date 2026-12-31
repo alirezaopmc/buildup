@@ -34,7 +34,7 @@ export default function WorkspaceOverviewPage() {
     loading,
     error,
     refreshWorkspace,
-    openCopilotWithPrompt,
+    openAssistant,
     removeWidgetFromPage,
   } = useWorkspace();
 
@@ -108,7 +108,7 @@ export default function WorkspaceOverviewPage() {
           title={t("emptyOverviewTitle")}
           description={t("emptyOverviewDescription")}
           action={
-            <Button type="button" onClick={() => openCopilotWithPrompt()}>
+            <Button type="button" onClick={() => openAssistant()}>
               <ChatBubbleLeftIcon className="size-4" aria-hidden />
               <span>{t("openAssistant")}</span>
             </Button>

@@ -1,6 +1,5 @@
 import { Module } from "@nestjs/common";
 
-import { AgentModule } from "./agent/agent.module.js";
 import { AppController } from "./app.controller.js";
 import { AppService } from "./app.service.js";
 import { ArtifactsModule } from "./artifacts/artifacts.module.js";
@@ -40,7 +39,6 @@ import { ToolsModule } from "./tools/tools.module.js";
     SourcesModule,
     ToolsModule,
     PagesModule,
-    AgentModule,
     ConversationsModule,
     RunsModule,
     BrowserSessionsModule,

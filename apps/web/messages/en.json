@@ -363,13 +363,43 @@
     "securityNote": "Your API key is encrypted on the server and is never shown again in full."
   },
   "assistant": {
-    "title": "Agentic Assistant",
-    "emptyTitle": "Start a new conversation",
-    "emptyDescription": "Ask a question or assign a task. The assistant streams responses in real time and pauses safely when it needs your approval or secure input.",
-    "composerPlaceholder": "Write a message or instruction...",
+    "title": "AI Assistant",
+    "newChatTitle": "New conversation",
+    "historyTitle": "Conversations",
+    "configureLlm": "Configure LLM",
+    "llmMissingTitle": "Model not configured yet",
+    "llmMissingDescription": "Add your OpenAI-compatible API URL, key, and model in Settings before starting a run.",
+    "emptyTitle": "How can I help you today?",
+    "emptyDescription": "Ask anything, connect external websites or MCP tools, register dynamic sources, and generate dashboard pages.",
+    "composerPlaceholder": "Ask a question or give the assistant a task...",
+    "composerHint": "Enter to send · Shift+Enter for newline",
     "send": "Send",
     "sending": "Sending...",
-    "secretSafetyNote": "Never paste passwords or OTP codes into chat messages. Use the secure interrupt card when prompted.",
+    "stop": "Stop",
+    "stepsCount": "{count} {count, plural, one {tool step} other {tool steps}}",
+    "deleteConfirmTitle": "Delete conversation?",
+    "deleteConfirmDescription": "This permanently removes the conversation and its message history.",
+    "confirmDelete": "Delete",
+    "cancel": "Cancel",
+    "secretSafetyNote": "Never paste passwords or OTP codes into chat. Use the secure prompt card when requested.",
+    "starters": {
+      "connectSource": {
+        "title": "Connect a source",
+        "prompt": "Open a web app, sign in securely when prompted, inspect its data, and register it as a source."
+      },
+      "inspectSite": {
+        "title": "Inspect a website",
+        "prompt": "Open https://example.com and summarize its main sections and links."
+      },
+      "buildDashboard": {
+        "title": "Create a dashboard page",
+        "prompt": "List my connected sources and create a clean overview output page with key metrics."
+      },
+      "listSources": {
+        "title": "List connected sources",
+        "prompt": "Show all currently registered data sources and their status."
+      }
+    },
     "common": {
       "retry": "Retry"
     },
@@ -385,7 +415,7 @@
       "reconnecting": "Reconnecting..."
     },
     "run": {
-      "thinking": "Assistant is working...",
+      "thinking": "Assistant is thinking...",
       "toolStep": "Tool execution",
       "cancel": "Cancel run",
       "cancelling": "Cancelling...",
@@ -395,7 +425,7 @@
         "running": "Running",
         "waiting_for_user": "Waiting for input",
         "waiting_for_approval": "Waiting for approval",
-        "waiting_for_browser": "Waiting for browser",
+        "waiting_for_browser": "Waiting for action",
         "resuming": "Resuming",
         "completed": "Completed",
         "failed": "Failed",
@@ -403,7 +433,7 @@
       },
       "toolStatuses": {
         "running": "Running",
-        "completed": "Completed",
+        "completed": "Done",
         "failed": "Failed"
       }
     },
@@ -411,7 +441,7 @@
       "pendingBanner": "Respond to the request below so the assistant can continue.",
       "targetUrl": "Target URL",
       "secretNoticeTitle": "Secure secret delivery",
-      "secretNoticeDescription": "This value is sent directly to the browser worker outside chat messages and LLM context, then cleared from this form.",
+      "secretNoticeDescription": "This value is delivered directly outside chat messages and LLM context, then cleared from this form.",
       "answerLabel": "Your answer",
       "answerPlaceholder": "Type your answer...",
       "choiceLabel": "Choose an option",
@@ -428,8 +458,7 @@
       "continueAgent": "Done — Continue",
       "cancel": "Cancel request",
       "cancelling": "Cancelling...",
-      "browserHint": "Use the Live Browser Viewer to interact with the page directly.",
-      "openBrowser": "Open browser viewer",
+      "browserHint": "Complete the requested action and click Done to let the assistant continue.",
       "errorTitle": "Could not submit response",
       "submitError": "Failed to submit your response. Please try again.",
       "secretSubmitError": "Failed to deliver secret securely.",
@@ -446,8 +475,8 @@
         "otp": "One-time code (OTP)",
         "approval": "Approval",
         "choice": "Choice",
-        "browser_takeover": "Browser takeover",
-        "browser_resume": "Browser resume"
+        "browser_takeover": "Manual action",
+        "browser_resume": "Resume"
       },
       "statuses": {
         "pending": "Pending",
@@ -464,57 +493,6 @@
         "authentication_success": "Authentication succeeded",
         "authentication_failed": "Authentication failed",
         "needs_another_input": "Additional input required"
-      }
-    },
-    "browser": {
-      "title": "Live Browser Viewer",
-      "subtitle": "Watch the remote browser and take over control safely",
-      "showPanel": "Live browser",
-      "hidePanel": "Hide panel",
-      "activeBadge": "Active",
-      "openLinked": "View browser session",
-      "noConversationTitle": "No conversation selected",
-      "noConversationDescription": "Create or select a conversation before opening a browser session.",
-      "emptyTitle": "No browser session open",
-      "emptyDescription": "Start a managed browser session to watch or take control of external pages.",
-      "startUrlLabel": "Start URL (optional)",
-      "openSession": "Open Browser Session",
-      "opening": "Opening...",
-      "untitledPage": "Untitled page",
-      "leaseLabel": "Lease v{version}",
-      "frameAlt": "Live browser session frame",
-      "connectingFrame": "Connecting to browser gateway...",
-      "waitingFrame": "Waiting for the first frame...",
-      "controlAgent": "Agent controlling",
-      "controlUser": "You have control — Agent paused",
-      "agentControlHint": "Click Take control to interact with the live page directly.",
-      "takeControl": "Take control",
-      "returnControl": "Return control",
-      "reconnect": "Reconnect",
-      "closeSession": "Close session",
-      "closing": "Closing...",
-      "reinspectionTitle": "Agent will re-inspect the page",
-      "reinspectionDescription": "Control has been returned to the agent. It will re-inspect the current page state before taking its next action.",
-      "typePlaceholder": "Type text into the page...",
-      "sendText": "Send text",
-      "pressEnter": "Enter",
-      "disconnectNotice": "Hiding or closing this viewer only disconnects the WebSocket — it does not close the browser session.",
-      "errorTitle": "Browser session error",
-      "connectionErrorTitle": "Viewer connection error",
-      "invalidUrl": "Please enter a valid http:// or https:// URL.",
-      "createError": "Could not create browser session.",
-      "acquireError": "Could not take control of the browser session.",
-      "releaseError": "Could not return control to the agent.",
-      "closeError": "Could not close the browser session.",
-      "ticketError": "Could not obtain viewer connection ticket.",
-      "wsError": "WebSocket connection to the browser viewer failed.",
-      "notConnected": "Viewer is not currently connected.",
-      "connection": {
-        "idle": "Offline",
-        "connecting": "Connecting",
-        "connected": "Connected",
-        "disconnected": "Disconnected",
-        "error": "Error"
       }
     },
     "outputs": {
