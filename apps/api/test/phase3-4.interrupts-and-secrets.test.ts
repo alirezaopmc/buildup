@@ -101,6 +101,8 @@ beforeAll(async () => {
   const fAddr = otpFixtureServer.address() as AddressInfo;
   otpFixtureUrl = `http://127.0.0.1:${fAddr.port}`;
 
+  const testQueueName = `agent-runs-test-p34-${randomUUID().slice(0, 8)}`;
+  process.env.AGENT_RUNS_QUEUE_NAME = testQueueName;
   process.env.LLM_MODE = "mock";
   process.env.INTERNAL_WORKER_SECRET = workerSecret;
   process.env.SECRETS_ENCRYPTION_KEY = encryptionKey;
@@ -128,6 +130,7 @@ beforeAll(async () => {
       ...process.env,
       DATABASE_URL: cfg.databaseUrl,
       REDIS_URL: cfg.redisUrl,
+      AGENT_RUNS_QUEUE_NAME: testQueueName,
       LLM_MODE: "mock",
       SECRETS_ENCRYPTION_KEY: encryptionKey,
     },

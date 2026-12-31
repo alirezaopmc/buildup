@@ -5,6 +5,16 @@ export const QUEUE_NAMES = {
   BROWSER_JOBS: "browser-jobs",
 } as const;
 
+export const AgentRunsQueueNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(
+    /^[a-zA-Z0-9._-]+$/,
+    "AGENT_RUNS_QUEUE_NAME may only contain letters, numbers, '.', '_', and '-'",
+  );
+
 export const DEFAULT_CONVERSATION_TITLE = "New conversation";
 export const DEFAULT_CONVERSATION_TITLES = [
   DEFAULT_CONVERSATION_TITLE,

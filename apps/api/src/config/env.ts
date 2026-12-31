@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { AgentRunsQueueNameSchema, QUEUE_NAMES } from "@buildup/shared";
 import dotenv from "dotenv";
 import { z } from "zod";
 
@@ -41,6 +42,9 @@ const EnvSchema = z.object({
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
   REDIS_URL: z.string().min(1).default("redis://127.0.0.1:6379"),
+  AGENT_RUNS_QUEUE_NAME: AgentRunsQueueNameSchema.default(
+    QUEUE_NAMES.AGENT_RUNS,
+  ),
   OPENAI_BASE_URL: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().optional(),
@@ -95,6 +99,7 @@ export interface AppConfig {
   authRateLimitWindowMs: number;
   authRateLimitMax: number;
   redisUrl: string;
+  agentRunsQueueName: string;
   openaiBaseUrl?: string;
   openaiApiKey?: string;
   openaiModel?: string;
@@ -222,6 +227,7 @@ export function loadEnv(): AppConfig {
     authRateLimitWindowMs: data.AUTH_RATE_LIMIT_WINDOW_MS,
     authRateLimitMax: data.AUTH_RATE_LIMIT_MAX,
     redisUrl: data.REDIS_URL,
+    agentRunsQueueName: data.AGENT_RUNS_QUEUE_NAME,
     openaiBaseUrl: data.OPENAI_BASE_URL,
     openaiApiKey: data.OPENAI_API_KEY,
     openaiModel: data.OPENAI_MODEL,

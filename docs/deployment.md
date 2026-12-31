@@ -105,6 +105,7 @@ Names and descriptions only — never place real credentials or keys in document
 | Variable | Required | Description |
 | --- | --- | --- |
 | `WORKER_ID` | No | Unique identifier for the worker instance (auto-generated if omitted). |
+| `AGENT_RUNS_QUEUE_NAME` | No | BullMQ queue name for agent runs (default: `agent-runs`). Must match the API; tests set isolated names so mock workers do not consume dev jobs. |
 | `AGENT_LEASE_TTL_MS` | No | Run lease TTL in milliseconds (default: `30000`). |
 | `AGENT_CONCURRENCY` | No | Maximum concurrent BullMQ agent run jobs per worker (default: `4`). |
 | `MAX_TOOL_ITERATIONS` | No | Safety cap on reasoning/tool iterations per run (default: `40`). |

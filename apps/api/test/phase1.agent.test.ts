@@ -97,6 +97,8 @@ async function apiJson<T>(
 }
 
 beforeAll(async () => {
+  const testQueueName = `agent-runs-test-p1-agent-${randomUUID().slice(0, 8)}`;
+  process.env.AGENT_RUNS_QUEUE_NAME = testQueueName;
   process.env.LLM_MODE = "mock";
   process.env.OUTBOX_DISABLED = "false";
   process.env.OUTBOX_POLL_INTERVAL_MS = "100";
@@ -118,6 +120,7 @@ beforeAll(async () => {
       ...process.env,
       DATABASE_URL: cfg.databaseUrl,
       REDIS_URL: cfg.redisUrl,
+      AGENT_RUNS_QUEUE_NAME: testQueueName,
       LLM_MODE: "mock",
     },
     stdio: ["ignore", "pipe", "pipe"],

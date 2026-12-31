@@ -3,7 +3,6 @@ import {
   AgentRunJobPayloadSchema,
   isDefaultConversationTitle,
   PermittedMcpToolSchema,
-  QUEUE_NAMES,
   redactRecord,
   runCancelChannel,
 } from "@buildup/shared";
@@ -199,7 +198,7 @@ export class AgentWorkerService {
     await this.checkpointer.setup();
 
     this.worker = new Worker<AgentRunJobPayload>(
-      QUEUE_NAMES.AGENT_RUNS,
+      this.config.agentRunsQueueName,
       async (job: Job<AgentRunJobPayload>) => {
         await this.handleJob(job.data);
       },
@@ -216,7 +215,7 @@ export class AgentWorkerService {
     });
 
     console.log(
-      `[agent-worker] started (${this.config.workerId}) mode=${this.config.llmMode} queue=${QUEUE_NAMES.AGENT_RUNS} concurrency=${this.config.concurrency}`,
+      `[agent-worker] started (${this.config.workerId}) mode=${this.config.llmMode} queue=${this.config.agentRunsQueueName} concurrency=${this.config.concurrency}`,
     );
   }
 

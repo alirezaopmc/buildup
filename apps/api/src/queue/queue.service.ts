@@ -2,7 +2,6 @@ import {
   type AgentEventRecord,
   type AgentRunJobPayload,
   browserLeaseChannel,
-  QUEUE_NAMES,
   runCancelChannel,
   runEventChannel,
 } from "@buildup/shared";
@@ -37,7 +36,7 @@ export class QueueService implements OnModuleDestroy {
     });
 
     this.agentRunsQueue = new Queue<AgentRunJobPayload>(
-      QUEUE_NAMES.AGENT_RUNS,
+      configService.agentRunsQueueName,
       {
         connection: this.queueConnection,
         defaultJobOptions: {
