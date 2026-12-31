@@ -1,0 +1,63 @@
+import type { INestApplication } from "@nestjs/common";
+import {
+  DocumentBuilder,
+  type SchemaObject,
+  SwaggerModule,
+} from "@nestjs/swagger";
+import { apiReference } from "@scalar/nestjs-api-reference";
+import type { Request, Response } from "express";
+import { type ZodType, z } from "zod";
+
+export function zodToOpenApiSchema(schema: ZodType): SchemaObject {
+  const jsonSchema = z.toJSONSchema(schema, {
+    target: "openapi-3.0",
+    unrepresentable: "any",
+  }) as Record<string, unknown>;
+  delete jsonSchema.$schema;
+  return jsonSchema as SchemaObject;
+}
+
+export function setupApiDocs(app: INestApplication): void {
+  const config = new DocumentBuilder()
+    .setTitle("Buildup API")
+    .setDescription(
+      "Buildup NestJS backend API — JWT Bearer authentication, sessions, and health endpoints.",
+    )
+    .setVersion("0.1.0")
+    .addBearerAuth(
+      {
+        type: "http",
+        scheme: "bearer",
+        bearerFormat: "JWT",
+        description:
+          "Paste your accessToken from /api/auth/login or /api/auth/signup",
+      },
+      "bearer",
+    )
+    .addTag("System", "Service metadata and health checks")
+    .addTag("Auth", "JWT Bearer authentication, profile, and sessions")
+    .addTag("Admin", "Role-protected administrative endpoints")
+    .build();
+
+  const document = SwaggerModule.createDocument(app, config);
+  const expressApp = app.getHttpAdapter().getInstance();
+
+  const sendOpenApiJson = (_req: Request, res: Response) => {
+    res.setHeader("Content-Type", "application/json");
+    res.send(document);
+  };
+
+  expressApp.get("/docs/openapi.json", sendOpenApiJson);
+  expressApp.get("/api/docs/openapi.json", sendOpenApiJson);
+
+  const scalarMiddleware = apiReference({
+    content: document,
+    theme: "default",
+    metaData: {
+      title: "Buildup API Reference",
+    },
+  });
+
+  app.use("/docs", scalarMiddleware);
+  app.use("/api/docs", scalarMiddleware);
+}

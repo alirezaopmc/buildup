@@ -1,6 +1,7 @@
 import type {
   AgentRunRequest,
   AgentRunResponse,
+  AuthResponse,
   AuthUser,
   CapabilityQueryRequest,
   CapabilityQueryResponse,
@@ -114,8 +115,8 @@ export async function apiFetch<T>(
   return parsedBody as T;
 }
 
-export function login(body: LoginRequest): Promise<AuthUser> {
-  return apiFetch<AuthUser>("/auth/login", {
+export function login(body: LoginRequest): Promise<AuthResponse> {
+  return apiFetch<AuthResponse>("/auth/login", {
     method: "POST",
     body: JSON.stringify(body),
   });

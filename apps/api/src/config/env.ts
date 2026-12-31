@@ -1,0 +1,142 @@
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import dotenv from "dotenv";
+import { z } from "zod";
+
+let envLoaded = false;
+
+export function parseDurationToSeconds(raw: string, fieldName: string): number {
+  const trimmed = raw.trim();
+  const match = /^(\d+)(s|m|h|d)?$/i.exec(trimmed);
+  if (!match?.[1]) {
+    throw new Error(
+      `Invalid duration for ${fieldName}: "${raw}". Expected formats like "900s", "15m", "2h", or "7d".`,
+    );
+  }
+  const value = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error(`Duration for ${fieldName} must be greater than zero.`);
+  }
+  const unit = (match[2] ?? "s").toLowerCase();
+  const multipliers: Record<string, number> = {
+    s: 1,
+    m: 60,
+    h: 3600,
+    d: 86400,
+  };
+  return value * (multipliers[unit] ?? 1);
+}
+
+const EnvSchema = z.object({
+  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  JWT_SECRET: z
+    .string()
+    .min(32, "JWT_SECRET must be at least 32 characters long"),
+  JWT_REFRESH_SECRET: z.string().optional(),
+  JWT_ACCESS_EXPIRES_IN: z.string().default("15m"),
+  JWT_REFRESH_EXPIRES_IN: z.string().default("7d"),
+  JWT_ISSUER: z.string().min(1).default("buildup-api"),
+  JWT_AUDIENCE: z.string().min(1).default("buildup-client"),
+  AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+  DEMO_MANAGER_USERNAME: z.string().optional(),
+  DEMO_MANAGER_EMAIL: z.string().optional(),
+  DEMO_MANAGER_PASSWORD: z.string().optional(),
+  NODE_ENV: z.string().default("development"),
+});
+
+export interface AppConfig {
+  databaseUrl: string;
+  jwtSecret: string;
+  jwtRefreshSecret: string;
+  jwtAccessExpiresIn: string;
+  jwtAccessExpiresInSeconds: number;
+  jwtRefreshExpiresIn: string;
+  jwtRefreshExpiresInSeconds: number;
+  jwtIssuer: string;
+  jwtAudience: string;
+  authRateLimitWindowMs: number;
+  authRateLimitMax: number;
+  demoManagerUsername?: string;
+  demoManagerEmail?: string;
+  demoManagerPassword?: string;
+  nodeEnv: string;
+}
+
+function loadDotEnvFiles(): void {
+  if (envLoaded) {
+    return;
+  }
+  envLoaded = true;
+
+  const candidates = [
+    path.resolve(process.cwd(), ".env"),
+    path.resolve(process.cwd(), "apps/api/.env"),
+    path.resolve(process.cwd(), "../../.env"),
+  ];
+
+  for (const filePath of candidates) {
+    if (existsSync(filePath)) {
+      dotenv.config({ path: filePath, override: false });
+    }
+  }
+}
+
+let cachedConfig: AppConfig | null = null;
+
+export function loadEnv(): AppConfig {
+  loadDotEnvFiles();
+
+  if (cachedConfig) {
+    return cachedConfig;
+  }
+
+  const parsed = EnvSchema.safeParse(process.env);
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((issue) => `${issue.path.join(".") || "env"}: ${issue.message}`)
+      .join("; ");
+    throw new Error(`Invalid environment configuration: ${details}`);
+  }
+
+  const data = parsed.data;
+  const refreshSecret = data.JWT_REFRESH_SECRET?.trim()
+    ? data.JWT_REFRESH_SECRET.trim()
+    : createHash("sha256").update(`${data.JWT_SECRET}:refresh`).digest("hex");
+
+  if (
+    data.JWT_REFRESH_SECRET?.trim() &&
+    data.JWT_REFRESH_SECRET.trim().length < 32
+  ) {
+    throw new Error(
+      "Invalid environment configuration: JWT_REFRESH_SECRET must be at least 32 characters long",
+    );
+  }
+
+  cachedConfig = {
+    databaseUrl: data.DATABASE_URL,
+    jwtSecret: data.JWT_SECRET,
+    jwtRefreshSecret: refreshSecret,
+    jwtAccessExpiresIn: data.JWT_ACCESS_EXPIRES_IN,
+    jwtAccessExpiresInSeconds: parseDurationToSeconds(
+      data.JWT_ACCESS_EXPIRES_IN,
+      "JWT_ACCESS_EXPIRES_IN",
+    ),
+    jwtRefreshExpiresIn: data.JWT_REFRESH_EXPIRES_IN,
+    jwtRefreshExpiresInSeconds: parseDurationToSeconds(
+      data.JWT_REFRESH_EXPIRES_IN,
+      "JWT_REFRESH_EXPIRES_IN",
+    ),
+    jwtIssuer: data.JWT_ISSUER,
+    jwtAudience: data.JWT_AUDIENCE,
+    authRateLimitWindowMs: data.AUTH_RATE_LIMIT_WINDOW_MS,
+    authRateLimitMax: data.AUTH_RATE_LIMIT_MAX,
+    demoManagerUsername: data.DEMO_MANAGER_USERNAME,
+    demoManagerEmail: data.DEMO_MANAGER_EMAIL,
+    demoManagerPassword: data.DEMO_MANAGER_PASSWORD,
+    nodeEnv: data.NODE_ENV,
+  };
+
+  return cachedConfig;
+}

@@ -134,12 +134,18 @@ export class InMemoryStore {
       );
     }
 
+    const now = new Date().toISOString();
     const user: StoredUserRecord = {
       id: "user-manager-demo",
+      username: "manager",
       email,
       displayName: "مدیر رستوران فرایتو",
       role: "manager",
       locale: "fa",
+      isActive: true,
+      lastLoginAt: null,
+      createdAt: now,
+      updatedAt: now,
       passwordHash: hashPassword(password),
     };
     this.users.set(user.id, user);
@@ -575,10 +581,15 @@ export class InMemoryStore {
   private toPublicUser(user: StoredUserRecord): AuthUser {
     return {
       id: user.id,
+      username: user.username,
       email: user.email,
       displayName: user.displayName,
       role: user.role,
       locale: user.locale,
+      isActive: user.isActive,
+      lastLoginAt: user.lastLoginAt,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
     };
   }
 
