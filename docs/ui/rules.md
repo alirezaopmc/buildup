@@ -1,0 +1,10 @@
+# Buildup UI Rules (Product Deltas)
+
+Canonical Manova UI rules live in `handbook/docs/orbit/guides/ui-rules.md` and `handbook/docs/orbit/guides/ui-delivery.md` (ADR-078). Do not copy those rules here — record **product deltas only**.
+
+## Buildup deltas
+
+1. **Primary locale & direction:** Persian (`fa`, `dir="rtl"`) is the default locale served at `/`; English (`en`, `dir="ltr"`) is served at `/en` (`localePrefix: "as-needed"`).
+2. **Typography:** `Vazirmatn` is configured for both `font.sans` and `font.data` in `public/brand.tokens.json`.
+3. **Host labels:** Technical identifiers such as domains (`buildup.demo.manova.space`), code, and URLs must render with `dir="ltr"`.
+4. **Placeholder state:** Until `OQ-brand.1` is resolved, use the default primary seed (`#2563eb`) from `public/brand.tokens.json`.

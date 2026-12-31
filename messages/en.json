@@ -1,0 +1,55 @@
+{
+  "meta": {
+    "title": "Buildup | بیلدآپ",
+    "description": "Buildup web application — bootstrapped with Manova conventions"
+  },
+  "brand": {
+    "name": "Buildup"
+  },
+  "nav": {
+    "home": "Home",
+    "specs": "Specs & Docs"
+  },
+  "theme": {
+    "label": "Appearance",
+    "system": "System",
+    "light": "Light",
+    "dark": "Dark",
+    "toLight": "Switch to light mode",
+    "toDark": "Switch to dark mode"
+  },
+  "locale": {
+    "label": "Language",
+    "switchTo": "فارسی"
+  },
+  "home": {
+    "badge": "Product brief pending",
+    "title": "Buildup foundation is ready",
+    "description": "Bootstrapped with Next.js 16, React 19, the Manova design system, and bilingual routing (Persian RTL default, English LTR), served live on the dev domain.",
+    "statusTitle": "Product specification status",
+    "statusDescription": "PRD, user flows, information architecture, and decision logs are scaffolded with clear placeholders awaiting the product brief.",
+    "primaryAction": "Explore doc structure",
+    "secondaryAction": "Open questions",
+    "cards": {
+      "stackTitle": "Tech stack",
+      "stackDescription": "Next.js 16.4.6, React 19.3.1, Bun, Tailwind v4, Biome, @manovaspace/ui, and @manovaspace/tokens.",
+      "docsTitle": "PRD & specs",
+      "docsDescription": "Narrative and machine-readable PRD (JSON), user flow specs, and decision/QA traceability under docs/.",
+      "envTitle": "Dev domain",
+      "envDescription": "The dev server is exposed over HTTPS via Caddy at buildup.demo.manova.space."
+    }
+  },
+  "error": {
+    "title": "Something went wrong",
+    "description": "We could not load this section. Please try again.",
+    "retry": "Try again"
+  },
+  "notFound": {
+    "title": "Page not found",
+    "description": "The requested path does not exist.",
+    "backHome": "Back to home"
+  },
+  "footer": {
+    "copy": "Built with Manova conventions"
+  }
+}

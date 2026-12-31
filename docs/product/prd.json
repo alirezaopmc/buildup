@@ -1,0 +1,125 @@
+{
+  "cover": {
+    "client": "Manova",
+    "project": "Buildup",
+    "manager": "TBD",
+    "date": "31 December 2026",
+    "version": "v0.1.0",
+    "last_updated": "31 December 2026"
+  },
+  "summary": {
+    "text": "Draft PRD scaffold awaiting product brief (OQ-product.1). Defines the bilingual (fa default RTL, en LTR) Next.js 16 foundation and documentation structure following Manova conventions."
+  },
+  "definition": {
+    "personas": [],
+    "kpis": [],
+    "problem": "TBD — awaiting product brief (OQ-product.1)."
+  },
+  "requirements": {
+    "intro": "Foundation requirements are implemented. Domain requirements will be added once the product brief is approved."
+  },
+  "stories": {
+    "intro": "Initial shell stories; domain stories pending product brief.",
+    "roles": [
+      {
+        "role": "User",
+        "items": [
+          "View the application in Persian (RTL) by default and switch to English (LTR).",
+          "Switch between light and dark color modes with accessible contrast."
+        ]
+      }
+    ]
+  },
+  "ux_design": {
+    "intro": "Built on @manovaspace/ui and @manovaspace/tokens (Material 3 baseline, Storybook visual truth, ADR-078).",
+    "points": [
+      "Primary locale: fa (RTL) with Vazirmatn typography.",
+      "Secondary locale: en (LTR).",
+      "Verified at 390, 768, and 1440 px viewports.",
+      "Loading, empty, error, and success states required for every async surface."
+    ]
+  },
+  "scope": {
+    "intro": "Draft v1 MVP scope.",
+    "in_scope": [
+      "Bilingual Next.js 16 app shell (fa default RTL, en LTR).",
+      "DTCG brand token theming with SSR injection and light/dark switching.",
+      "Live dev server hosted on https://buildup.demo.manova.space via Caddy."
+    ],
+    "out_of_scope": [
+      "Native mobile applications.",
+      "Unapproved domain features prior to PRD and flow spec sign-off."
+    ]
+  },
+  "technical_requirements": {
+    "intro": "Aligned with Manova engineering conventions.",
+    "items": [
+      "Next.js 16.4.6 (App Router, standalone), React 19.3.1, TypeScript.",
+      "Bun 1.4.5 package manager with committed bun.lock.",
+      "Biome lint/format and tsc --noEmit quality gates.",
+      "Dev port 10075 (proposed slot in manova ADR-058 block), bound to 172.18.0.1 for Caddy."
+    ]
+  },
+  "dependencies": {
+    "intro": "Core runtime and infrastructure dependencies.",
+    "items": [
+      "@manovaspace/ui (^1.26.0)",
+      "@manovaspace/tokens (^2.2.0)",
+      "next-intl (^4.17.5)",
+      "Caddy TLS edge on Manova VPS (buildup.demo.manova.space)"
+    ]
+  },
+  "timeline": {
+    "intro": "Phase overview; see docs/product/milestones.md.",
+    "milestones": [
+      "M0 — Foundation & Dev Environment",
+      "M1 — Product Definition & Specs",
+      "M2 — Core MVP Slices",
+      "M3 — Hardening & Launch"
+    ]
+  },
+  "modules": [
+    {
+      "id": "shell",
+      "name": "App Shell",
+      "description": "Core layout, bilingual routing (fa/en), theme switching, and error boundaries."
+    }
+  ],
+  "features": [
+    {
+      "id": "F-buildup.shell.001",
+      "module_id": "shell",
+      "title": "Bilingual app shell & landing",
+      "description": "Responsive shell serving Persian (RTL) at / and English (LTR) at /en with error and not-found boundaries.",
+      "priority": "P0",
+      "user_flows": [
+        {
+          "id": "UF-F-buildup.shell.001",
+          "spec": "docs/flows/shell/landing.md"
+        }
+      ]
+    },
+    {
+      "id": "F-buildup.shell.002",
+      "module_id": "shell",
+      "title": "Locale and theme switching",
+      "description": "Switch between fa (RTL) and en (LTR) routes and toggle light/dark color modes using @manovaspace/ui ThemeSwitcher.",
+      "priority": "P0",
+      "user_flows": [
+        {
+          "id": "UF-F-buildup.shell.002",
+          "spec": "docs/flows/shell/locale-and-theme.md"
+        }
+      ]
+    }
+  ],
+  "risks": [
+    "Public dev URL exposes development builds without SSO; mitigated with X-Robots-Tag: noindex, nofollow.",
+    "Missing product brief delays domain architecture decisions (OQ-product.1)."
+  ],
+  "open_questions": [
+    "OQ-product.1: Product brief, personas, and core MVP modules.",
+    "OQ-arch.1: Backend/API and authentication requirements.",
+    "OQ-brand.1: Primary brand color, logo, and Persian/English copy."
+  ]
+}

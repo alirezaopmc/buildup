@@ -1,0 +1,15 @@
+# Buildup dev server on buildup.demo.manova.space (port 10075, `bun run dev`).
+# Wildcard DNS *.demo.manova.space resolves to the Manova dev VPS.
+# Deploy this snippet to Caddy's conf.d directory and allow the Caddy Docker
+# bridge interface to reach TCP 10075 on the host.
+# Follow-up: register port 10075 in ports.yaml, persist the bridge firewall rule,
+# and move this file into the infra repo's caddy/ directory.
+buildup.demo.manova.space {
+	tls {
+		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+	}
+
+	header X-Robots-Tag "noindex, nofollow"
+
+	reverse_proxy host.docker.internal:10075
+}

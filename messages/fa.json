@@ -1,0 +1,55 @@
+{
+  "meta": {
+    "title": "بیلدآپ | Buildup",
+    "description": "اپلیکیشن وب بیلدآپ — راه‌اندازی‌شده بر اساس استانداردهای مانوا"
+  },
+  "brand": {
+    "name": "بیلدآپ"
+  },
+  "nav": {
+    "home": "خانه",
+    "specs": "مستندات و مشخصات"
+  },
+  "theme": {
+    "label": "ظاهر",
+    "system": "سیستم",
+    "light": "روشن",
+    "dark": "تاریک",
+    "toLight": "تغییر به حالت روشن",
+    "toDark": "تغییر به حالت تاریک"
+  },
+  "locale": {
+    "label": "زبان",
+    "switchTo": "English"
+  },
+  "home": {
+    "badge": "در حال آماده‌سازی محصول",
+    "title": "پایه پروژه بیلدآپ آماده است",
+    "description": "این پروژه با Next.js 16، React 19، سیستم طراحی مانوا و ساختار دوزبانه (فارسی پیش‌فرض راست‌به‌چپ و انگلیسی) راه‌اندازی شده و روی دامنه توسعه فعال است.",
+    "statusTitle": "وضعیت سند محصول",
+    "statusDescription": "ساختار PRD، جریان‌های کاربری، معماری اطلاعات و تصمیم‌های فنی ایجاد شده است. منتظر ثبت شرح محصول برای تکمیل دامنه.",
+    "primaryAction": "مشاهده فهرست مستندات",
+    "secondaryAction": "سوالات باز",
+    "cards": {
+      "stackTitle": "پشته فنی",
+      "stackDescription": "Next.js 16.4.6، React 19.3.1، Bun، Tailwind v4، Biome و بسته‌های @manovaspace/ui و @manovaspace/tokens.",
+      "docsTitle": "مستندات و PRD",
+      "docsDescription": "PRD متنی و ساختاریافته (JSON)، مشخصات جریان‌های کاربری و ردیابی سوالات و تصمیم‌ها در پوشه docs/.",
+      "envTitle": "دامنه توسعه",
+      "envDescription": "سرویس توسعه از طریق Caddy با گواهی TLS روی buildup.demo.manova.space در دسترس است."
+    }
+  },
+  "error": {
+    "title": "خطایی رخ داد",
+    "description": "در بارگذاری این بخش مشکلی پیش آمد. دوباره تلاش کنید.",
+    "retry": "تلاش مجدد"
+  },
+  "notFound": {
+    "title": "صفحه پیدا نشد",
+    "description": "مسیر درخواستی وجود ندارد.",
+    "backHome": "بازگشت به خانه"
+  },
+  "footer": {
+    "copy": "ساخته‌شده با استانداردهای مانوا"
+  }
+}

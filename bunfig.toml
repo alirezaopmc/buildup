@@ -1,0 +1,17 @@
+[install]
+# Keep packages in node_modules. Bun's global store links them to a cache outside the
+# repo, and Turbopack panics on module paths outside the project root.
+globalStore = false
+# Hold newly published versions for 3 days (259200 seconds) before installing them.
+minimumReleaseAge = 259200
+# Our own packages are trusted and adopted immediately.
+minimumReleaseAgeExcludes = [
+  "@manovaspace/ui",
+  "@manovaspace/tokens",
+  "@manovaspace/tsconfig",
+  "@manovaspace/devtools",
+  "@manovaspace/utils",
+  "@manovaspace/pwa",
+  "@manovaspace/observability",
+  "@manovaspace/markdown",
+]

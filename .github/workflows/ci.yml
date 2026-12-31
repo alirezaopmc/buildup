@@ -1,0 +1,32 @@
+name: CI
+
+# Dev stage (ADR-076): runs on pushes to release and Renovate branches and on manual runs, never on
+# pull_request, so feature pull requests show no CI rows.
+on:
+  push:
+    branches: ["release-please--**", "changeset-release/**", "renovate/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event_name == 'push' && github.ref_name || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'release-please--') || startsWith(github.ref_name, 'changeset-release/') || startsWith(github.ref_name, 'renovate/')
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: manovaspace/ci@v1
+        with:
+          stack: ts
+          skip-tests: "true"
+        env:
+          GH_READ_TOKEN: ${{ secrets.GH_READ_TOKEN }}
