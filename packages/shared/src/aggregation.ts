@@ -230,6 +230,51 @@ function normalizeText(value: unknown): string {
   return normalizeDigits(String(value)).trim().toLowerCase();
 }
 
+interface ParsedDateBound {
+  dateKey: string;
+  timestampMs: number | null;
+}
+
+/**
+ * Parse ISO (YYYY-MM-DD[THH:mm:ss...]) or Jalali (YYYY/MM/DD) date strings
+ * so filter comparisons compare chronologically instead of extracting only the
+ * leading year integer via `parseLocalizedNumber`.
+ */
+function parseDateBound(value: unknown): ParsedDateBound | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const normalized = normalizeDigits(value).trim();
+  const match = normalized.match(
+    /^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})(?:[T\s](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?)?$/,
+  );
+  if (!match?.[1] || !match[3] || !match[4]) {
+    return null;
+  }
+  const year = match[1];
+  const month = String(Number(match[3])).padStart(2, "0");
+  const day = String(Number(match[4])).padStart(2, "0");
+  const dateKey = `${year}-${month}-${day}`;
+  if (match[5] && Number(year) >= 1900) {
+    const iso = `${dateKey}T${match[5]}${match[6] ?? "Z"}`;
+    const parsed = Date.parse(iso);
+    return {
+      dateKey,
+      timestampMs: Number.isFinite(parsed) ? parsed : null,
+    };
+  }
+  return { dateKey, timestampMs: null };
+}
+
+function compareDateBounds(a: ParsedDateBound, b: ParsedDateBound): number {
+  if (a.timestampMs !== null && b.timestampMs !== null) {
+    return a.timestampMs - b.timestampMs;
+  }
+  if (a.dateKey < b.dateKey) return -1;
+  if (a.dateKey > b.dateKey) return 1;
+  return 0;
+}
+
 export function matchesFilter(
   record: Record<string, unknown>,
   clause: FilterClause,
@@ -245,6 +290,14 @@ export function matchesFilter(
     case "eq": {
       if (actual === clause.value) {
         return true;
+      }
+      const dateA = parseDateBound(actual);
+      const dateB = parseDateBound(clause.value);
+      if (dateA && dateB) {
+        return compareDateBounds(dateA, dateB) === 0;
+      }
+      if (dateA || dateB) {
+        return false;
       }
       const numA = parseLocalizedNumber(actual);
       const numB = parseLocalizedNumber(clause.value);
@@ -280,6 +333,14 @@ export function matchesFilter(
       );
     }
     case "gte": {
+      const dateA = parseDateBound(actual);
+      const dateB = parseDateBound(clause.value);
+      if (dateA && dateB) {
+        return compareDateBounds(dateA, dateB) >= 0;
+      }
+      if (dateA || dateB) {
+        return normalizeText(actual) >= normalizeText(clause.value);
+      }
       const numA = parseLocalizedNumber(actual);
       const numB = parseLocalizedNumber(clause.value);
       if (numA !== null && numB !== null) {
@@ -288,6 +349,14 @@ export function matchesFilter(
       return normalizeText(actual) >= normalizeText(clause.value);
     }
     case "lte": {
+      const dateA = parseDateBound(actual);
+      const dateB = parseDateBound(clause.value);
+      if (dateA && dateB) {
+        return compareDateBounds(dateA, dateB) <= 0;
+      }
+      if (dateA || dateB) {
+        return normalizeText(actual) <= normalizeText(clause.value);
+      }
       const numA = parseLocalizedNumber(actual);
       const numB = parseLocalizedNumber(clause.value);
       if (numA !== null && numB !== null) {

@@ -149,6 +149,27 @@ function buildIdempotencyKey(parts: string[], suffix?: string): string {
   return suffix ? `${base}:${suffix}` : base;
 }
 
+/**
+ * Strip provider thinking-signature suffixes (e.g. Gemini `__thought__...`)
+ * and cap overly long IDs before emitting `toolCallId` into `agent_events` / SSE.
+ * Raw `call.id` is still preserved in LangGraph `ToolMessage`s for provider
+ * round-tripping.
+ */
+export function sanitizeEventToolCallId(rawToolCallId: string): string {
+  const thoughtIdx = rawToolCallId.indexOf("__thought__");
+  const stripped =
+    thoughtIdx >= 0 ? rawToolCallId.slice(0, thoughtIdx) : rawToolCallId;
+  const base = stripped.length > 0 ? stripped : rawToolCallId;
+  if (base.length <= 128) {
+    return base;
+  }
+  const digest = createHash("sha256")
+    .update(rawToolCallId)
+    .digest("hex")
+    .slice(0, 16);
+  return `${base.slice(0, 111)}_${digest}`;
+}
+
 function isUnavailableBrowserSessionError(message: string): boolean {
   return (
     /not accepting commands in status/i.test(message) ||
@@ -347,6 +368,87 @@ function mapInterruptToolCall(
   }
 }
 
+const STREAM_FLUSH_INTERVAL_MS = 150;
+const STREAM_FLUSH_MIN_CHARS = 48;
+const MAX_PARALLEL_READ_TOOLS = 6;
+
+function isParallelSafeReadTool(
+  toolRegistry: WorkerToolRegistry,
+  toolName: string,
+): boolean {
+  if (toolName === "workspace.add_source" || toolName.startsWith("browser.")) {
+    return false;
+  }
+  const tool = toolRegistry.get(toolName);
+  return Boolean(tool && tool.tier === "read" && tool.source !== "browser");
+}
+
+function createStreamingEmitter(params: {
+  repository: RunRepository;
+  conversationId: string;
+  runId: string;
+  messageId: string;
+}) {
+  let started = false;
+  let buffer = "";
+  let lastFlushAt = 0;
+
+  const ensureStarted = async () => {
+    if (!started) {
+      started = true;
+      await params.repository.appendEvent(
+        params.conversationId,
+        params.runId,
+        "message.started",
+        { messageId: params.messageId, role: "assistant" },
+      );
+    }
+  };
+
+  const flush = async (force = false) => {
+    if (buffer.length === 0) {
+      return;
+    }
+    const now = Date.now();
+    if (
+      !force &&
+      buffer.length < STREAM_FLUSH_MIN_CHARS &&
+      now - lastFlushAt < STREAM_FLUSH_INTERVAL_MS
+    ) {
+      return;
+    }
+    const delta = buffer;
+    buffer = "";
+    lastFlushAt = now;
+    await ensureStarted();
+    await params.repository.appendEvent(
+      params.conversationId,
+      params.runId,
+      "message.delta",
+      { messageId: params.messageId, delta },
+    );
+  };
+
+  return {
+    get started() {
+      return started;
+    },
+    async push(delta: string) {
+      if (!delta) {
+        return;
+      }
+      buffer += delta;
+      await flush(false);
+    },
+    async flushAll() {
+      await flush(true);
+    },
+    discard() {
+      buffer = "";
+    },
+  };
+}
+
 export function buildAgentGraph(deps: AgentGraphDeps) {
   async function assertNotCancelled(runId: string): Promise<AbortSignal> {
     const signal = deps.getSignal(runId);
@@ -366,9 +468,17 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
     };
   };
 
-  function invokeModel(messages: BaseMessage[], runSignal: AbortSignal) {
+  function invokeModel(
+    messages: BaseMessage[],
+    runSignal: AbortSignal,
+    onTextDelta?: (delta: string) => void | Promise<void>,
+  ) {
     const signal = AbortSignal.any([runSignal, AbortSignal.timeout(90_000)]);
-    return withAbort(signal, () => deps.model.invoke(messages, { signal }));
+    return withAbort(signal, () =>
+      deps.model.stream
+        ? deps.model.stream(messages, { signal, onTextDelta })
+        : deps.model.invoke(messages, { signal }),
+    );
   }
 
   const agentReasoningNode = async (state: AgentGraphStateType) => {
@@ -387,7 +497,17 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           ...state.messages.filter((msg) => !(msg instanceof SystemMessage)),
         ]
       : state.messages;
-    const response = await invokeModel(modelMessages, signal);
+
+    const streamMessageId = randomUUID();
+    const streamer = createStreamingEmitter({
+      repository: deps.repository,
+      conversationId: state.conversationId,
+      runId: state.runId,
+      messageId: streamMessageId,
+    });
+    const response = await invokeModel(modelMessages, signal, (delta) =>
+      streamer.push(delta),
+    );
     await assertNotCancelled(state.runId);
     const nextIteration = state.iteration + 1;
     const hasToolCalls =
@@ -397,12 +517,39 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
       hasToolCalls && nextIteration >= deps.maxToolIterations;
 
     let outgoingMessage: AIMessage = response;
+    if (hasToolCalls && !hitIterationLimit && streamer.started) {
+      // Clear any streamed preamble text if the model subsequently emitted tool calls.
+      streamer.discard();
+      await deps.repository.appendEvent(
+        state.conversationId,
+        state.runId,
+        "message.completed",
+        { messageId: streamMessageId, length: 0 },
+      );
+    }
 
     if (!hasToolCalls || hitIterationLimit) {
       let text = messageText(response);
+      let usedStreamer = streamer;
       if (hitIterationLimit) {
+        if (streamer.started) {
+          streamer.discard();
+          await deps.repository.appendEvent(
+            state.conversationId,
+            state.runId,
+            "message.completed",
+            { messageId: streamMessageId, length: 0 },
+          );
+        }
         const fallbackText = `Stopped after reaching the maximum tool iteration limit (${deps.maxToolIterations}). Please review the completed tool steps above or send a follow-up message to continue.`;
         text = fallbackText;
+        const wrapUpMessageId = randomUUID();
+        const wrapUpStreamer = createStreamingEmitter({
+          repository: deps.repository,
+          conversationId: state.conversationId,
+          runId: state.runId,
+          messageId: wrapUpMessageId,
+        });
         try {
           const wrapUpResponse = await invokeModel(
             [
@@ -412,17 +559,40 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
               ),
             ],
             signal,
+            (delta) => wrapUpStreamer.push(delta),
           );
           const wrapUpHasToolCalls =
             Array.isArray(wrapUpResponse.tool_calls) &&
             wrapUpResponse.tool_calls.length > 0;
           const wrapUpText = messageText(wrapUpResponse).trim();
           if (!wrapUpHasToolCalls && wrapUpText.length > 0) {
-            text = `${wrapUpText}\n\n---\n_Reached the tool iteration limit (${deps.maxToolIterations}) for this turn. Send a follow-up message to continue._`;
+            const suffix = `\n\n---\n_Reached the tool iteration limit (${deps.maxToolIterations}) for this turn. Send a follow-up message to continue._`;
+            text = `${wrapUpText}${suffix}`;
+            if (wrapUpStreamer.started) {
+              await wrapUpStreamer.push(suffix);
+            }
+            usedStreamer = wrapUpStreamer;
+          } else if (wrapUpStreamer.started) {
+            wrapUpStreamer.discard();
+            await deps.repository.appendEvent(
+              state.conversationId,
+              state.runId,
+              "message.completed",
+              { messageId: wrapUpMessageId, length: 0 },
+            );
           }
         } catch (err) {
           if (signal.aborted || err instanceof RunCancelledError) {
             throw new RunCancelledError();
+          }
+          if (wrapUpStreamer.started) {
+            wrapUpStreamer.discard();
+            await deps.repository.appendEvent(
+              state.conversationId,
+              state.runId,
+              "message.completed",
+              { messageId: wrapUpMessageId, length: 0 },
+            );
           }
           // Keep explicit fallbackText if the wrap-up summary call fails.
         }
@@ -442,26 +612,36 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
         state.runId,
         text,
       );
-      await deps.repository.appendEvent(
-        state.conversationId,
-        state.runId,
-        "message.started",
-        { messageId, role: "assistant" },
-      );
-      if (text.length > 0) {
+      if (usedStreamer.started) {
+        await usedStreamer.flushAll();
         await deps.repository.appendEvent(
           state.conversationId,
           state.runId,
-          "message.delta",
-          { messageId, delta: text },
+          "message.completed",
+          { messageId, length: text.length },
+        );
+      } else {
+        await deps.repository.appendEvent(
+          state.conversationId,
+          state.runId,
+          "message.started",
+          { messageId, role: "assistant" },
+        );
+        if (text.length > 0) {
+          await deps.repository.appendEvent(
+            state.conversationId,
+            state.runId,
+            "message.delta",
+            { messageId, delta: text },
+          );
+        }
+        await deps.repository.appendEvent(
+          state.conversationId,
+          state.runId,
+          "message.completed",
+          { messageId, length: text.length },
         );
       }
-      await deps.repository.appendEvent(
-        state.conversationId,
-        state.runId,
-        "message.completed",
-        { messageId, length: text.length },
-      );
     }
 
     return {
@@ -487,13 +667,13 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
     let nextBrowserSessionId = state.activeBrowserSessionId;
     let nextSourceId = state.sourceId;
     const toolMessages: ToolMessage[] = [];
-    for (let idx = 0; idx < lastMessage.tool_calls.length; idx += 1) {
+
+    const executeSingleToolCall = async (
+      call: NonNullable<AIMessage["tool_calls"]>[number],
+    ): Promise<ToolMessage> => {
       await assertNotCancelled(state.runId);
-      const call = lastMessage.tool_calls[idx];
-      if (!call) {
-        continue;
-      }
       const toolCallId = call.id ?? `call_${randomUUID().slice(0, 8)}`;
+      const eventToolCallId = sanitizeEventToolCallId(toolCallId);
       const idempotencyKey = buildIdempotencyKey([
         state.runId,
         String(state.iteration),
@@ -506,7 +686,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
         state.runId,
         "tool.started",
         {
-          toolCallId,
+          toolCallId: eventToolCallId,
           toolName: call.name,
           idempotencyKey,
         },
@@ -584,7 +764,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           state.runId,
           "tool.completed",
           {
-            toolCallId,
+            toolCallId: eventToolCallId,
             toolName: call.name,
             executionId: res.executionId,
             replayed: res.replayed,
@@ -592,13 +772,11 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           },
         );
 
-        toolMessages.push(
-          new ToolMessage({
-            tool_call_id: toolCallId,
-            name: call.name,
-            content: JSON.stringify(res.output),
-          }),
-        );
+        return new ToolMessage({
+          tool_call_id: toolCallId,
+          name: call.name,
+          content: JSON.stringify(res.output),
+        });
       } catch (err) {
         if (
           err instanceof RunCancelledError ||
@@ -620,27 +798,68 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           state.runId,
           "tool.failed",
           {
-            toolCallId,
+            toolCallId: eventToolCallId,
             toolName: call.name,
             error: errMessage,
           },
         );
-        toolMessages.push(
-          new ToolMessage({
-            tool_call_id: toolCallId,
-            name: call.name,
-            content: JSON.stringify(
-              clearStaleSession
-                ? {
-                    error: errMessage,
-                    sessionUnavailable: true,
-                    hint: "The active browser session is no longer usable. Call browser.open to start a fresh session.",
-                  }
-                : { error: errMessage },
-            ),
-          }),
-        );
+        return new ToolMessage({
+          tool_call_id: toolCallId,
+          name: call.name,
+          content: JSON.stringify(
+            clearStaleSession
+              ? {
+                  error: errMessage,
+                  sessionUnavailable: true,
+                  hint: "The active browser session is no longer usable. Call browser.open to start a fresh session.",
+                }
+              : { error: errMessage },
+          ),
+        });
       }
+    };
+
+    const calls = lastMessage.tool_calls;
+    let idx = 0;
+    while (idx < calls.length) {
+      await assertNotCancelled(state.runId);
+      const call = calls[idx];
+      if (!call) {
+        idx += 1;
+        continue;
+      }
+      if (!isParallelSafeReadTool(deps.toolRegistry, call.name)) {
+        toolMessages.push(await executeSingleToolCall(call));
+        idx += 1;
+        continue;
+      }
+      const parallelBatch: NonNullable<AIMessage["tool_calls"]>[number][] = [
+        call,
+      ];
+      let nextIdx = idx + 1;
+      while (
+        nextIdx < calls.length &&
+        parallelBatch.length < MAX_PARALLEL_READ_TOOLS
+      ) {
+        const candidate = calls[nextIdx];
+        if (
+          !candidate ||
+          !isParallelSafeReadTool(deps.toolRegistry, candidate.name)
+        ) {
+          break;
+        }
+        parallelBatch.push(candidate);
+        nextIdx += 1;
+      }
+      if (parallelBatch.length === 1) {
+        toolMessages.push(await executeSingleToolCall(call));
+      } else {
+        const results = await Promise.all(
+          parallelBatch.map((batchCall) => executeSingleToolCall(batchCall)),
+        );
+        toolMessages.push(...results);
+      }
+      idx = nextIdx;
     }
 
     return {
@@ -669,6 +888,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
     }
 
     const toolCallId = call.id ?? `call_interrupt_${state.iteration}`;
+    const eventToolCallId = sanitizeEventToolCallId(toolCallId);
     const idempotencyKey = buildIdempotencyKey([
       state.runId,
       String(state.iteration),
@@ -726,7 +946,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
         state.runId,
         "tool.started",
         {
-          toolCallId,
+          toolCallId: eventToolCallId,
           toolName: "source.auto_login",
           idempotencyKey: autoLoginIdempotencyKey,
         },
@@ -754,7 +974,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           state.runId,
           "tool.completed",
           {
-            toolCallId,
+            toolCallId: eventToolCallId,
             toolName: "source.auto_login",
             output,
           },
@@ -788,7 +1008,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           state.runId,
           "tool.completed",
           {
-            toolCallId,
+            toolCallId: eventToolCallId,
             toolName: "source.auto_login",
             output,
           },
@@ -815,7 +1035,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           state.runId,
           "tool.failed",
           {
-            toolCallId,
+            toolCallId: eventToolCallId,
             toolName: "source.auto_login",
             error: "Saved source credentials were rejected by the login form.",
           },
@@ -829,7 +1049,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           state.runId,
           "tool.failed",
           {
-            toolCallId,
+            toolCallId: eventToolCallId,
             toolName: "source.auto_login",
             error: delivery.error ?? "Auto-login delivery failed",
           },
@@ -861,7 +1081,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           state.runId,
           "tool.completed",
           {
-            toolCallId,
+            toolCallId: eventToolCallId,
             toolName: "source.auto_login",
             output: { usedSavedCredentials: false, reason: "no_credentials" },
           },

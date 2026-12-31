@@ -20,6 +20,7 @@ import { RunRepository } from "../src/db/run-repository.js";
 import {
   buildAgentGraph,
   RunCancelledError,
+  sanitizeEventToolCallId,
 } from "../src/graph/agent-graph.js";
 import type { AgentChatModel } from "../src/llm/model-provider.js";
 import {
@@ -32,6 +33,7 @@ import { WorkerToolRegistry } from "../src/tools/registry.js";
 import {
   AgentWorkerService,
   buildSystemMessage,
+  compactMcpToolOutput,
   normalizeMcpJsonSchema,
 } from "../src/worker/agent-worker.service.js";
 
@@ -1201,5 +1203,272 @@ describe("Phase 1 agent-worker primitives", () => {
     expect(content).toContain("0. CONNECTED MCP FAST PATH");
     expect(content).toContain("mcp.falak.sales_day_closes");
     expect(content).toContain("tip pool balances");
+    expect(content).toContain("18. Tool efficiency:");
+  });
+
+  it("compacts duplicated MCP content when it matches structuredContent", () => {
+    const exact = compactMcpToolOutput({
+      untrusted: true,
+      source: "mcp",
+      server: "falak-mcp",
+      tool: "whoami",
+      data: {
+        isError: false,
+        structuredContent: { a: 1, nested: { x: 2, y: 3 } },
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({ nested: { y: 3, x: 2 }, a: 1 }),
+          },
+        ],
+      },
+    });
+    expect(exact.data).toEqual({
+      isError: false,
+      structuredContent: { a: 1, nested: { x: 2, y: 3 } },
+    });
+
+    const mismatch = compactMcpToolOutput({
+      untrusted: true,
+      source: "mcp",
+      server: "falak-mcp",
+      tool: "search",
+      data: {
+        structuredContent: { total: 5 },
+        content: [{ type: "text", text: JSON.stringify({ total: 6 }) }],
+      },
+    });
+    expect((mismatch.data as Record<string, unknown>).content).toBeDefined();
+
+    const multiBlock = compactMcpToolOutput({
+      source: "mcp",
+      data: {
+        structuredContent: { total: 5 },
+        content: [
+          { type: "text", text: JSON.stringify({ total: 5 }) },
+          { type: "text", text: "Extra note" },
+        ],
+      },
+    });
+    expect((multiBlock.data as Record<string, unknown>).content).toBeDefined();
+
+    const noStructured = compactMcpToolOutput({
+      source: "mcp",
+      data: {
+        content: [{ type: "text", text: "plain text" }],
+      },
+    });
+    expect(
+      (noStructured.data as Record<string, unknown>).content,
+    ).toBeDefined();
+
+    const nonMcp = {
+      source: "internal",
+      data: {
+        structuredContent: { a: 1 },
+        content: [{ type: "text", text: JSON.stringify({ a: 1 }) }],
+      },
+    };
+    expect(compactMcpToolOutput(nonMcp)).toBe(nonMcp);
+  });
+
+  it("streams batched message.delta events and resets preamble on tool calls", async () => {
+    const ctx = await createTestUserAndRun();
+    try {
+      await repo.acquireRunLease(ctx.runId, "stream-test-worker", 30_000);
+      let callCount = 0;
+      const streamingModel: AgentChatModel = {
+        name: "stream-mock",
+        async invoke() {
+          throw new Error("should use stream");
+        },
+        async stream(_messages, options) {
+          callCount += 1;
+          if (callCount === 1) {
+            await options?.onTextDelta?.(
+              "Checking the latest values right now. Let me fetch the data first. ",
+            );
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_calc_stream_1",
+                  name: "workspace.calculate",
+                  args: { op: "add", a: 10, b: 5 },
+                },
+              ],
+            });
+          }
+          const partA =
+            "The final total computed from the tool output is exactly ";
+          const partB =
+            "fifteen (15) with all checks verified across the dataset.";
+          await options?.onTextDelta?.(partA);
+          await options?.onTextDelta?.(partB);
+          return new AIMessage({ content: partA + partB });
+        },
+      };
+
+      const graph = buildAgentGraph({
+        repository: repo,
+        toolRegistry: new WorkerToolRegistry(repo),
+        model: streamingModel,
+        checkpointer: new MemorySaver() as unknown as PostgresSaver,
+        maxToolIterations: 5,
+        getSignal: () => new AbortController().signal,
+      });
+
+      await graph.invoke(
+        {
+          conversationId: ctx.conversationId,
+          runId: ctx.runId,
+          userId: ctx.userId,
+          messages: [new HumanMessage("Add 10 and 5")],
+          iteration: 0,
+          status: "running",
+        },
+        { configurable: { thread_id: `stream:${ctx.runId}` } },
+      );
+
+      const evRes = await pool.query<{
+        event_type: string;
+        payload: Record<string, unknown>;
+      }>(
+        `SELECT event_type, payload FROM agent_events WHERE run_id = $1 ORDER BY sequence ASC`,
+        [ctx.runId],
+      );
+      const msgEvents = evRes.rows.filter((r) =>
+        r.event_type.startsWith("message."),
+      );
+      expect(msgEvents.map((e) => e.event_type)).toEqual([
+        "message.started",
+        "message.delta",
+        "message.completed",
+        "message.started",
+        "message.delta",
+        "message.delta",
+        "message.completed",
+      ]);
+      expect(msgEvents[2]?.payload.length).toBe(0);
+      expect(
+        `${String(msgEvents[4]?.payload.delta)}${String(msgEvents[5]?.payload.delta)}`,
+      ).toBe(
+        "The final total computed from the tool output is exactly fifteen (15) with all checks verified across the dataset.",
+      );
+      expect(msgEvents[6]?.payload.length).toBe(
+        "The final total computed from the tool output is exactly fifteen (15) with all checks verified across the dataset."
+          .length,
+      );
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it("runs contiguous read-only tool calls in parallel while preserving ToolMessage order", async () => {
+    const ctx = await createTestUserAndRun();
+    try {
+      await repo.acquireRunLease(ctx.runId, "parallel-test-worker", 30_000);
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const seenOrder: string[] = [];
+
+      const registry = new WorkerToolRegistry(repo).cloneWithExtraTools([
+        {
+          id: "test.slow_read",
+          name: "test.slow_read",
+          description: "Slow read tool for concurrency test",
+          source: "mcp",
+          tier: "read",
+          timeoutMs: 5_000,
+          inputSchema: z.object({ id: z.string(), delayMs: z.number() }),
+          execute: async (input) => {
+            inFlight += 1;
+            if (inFlight > maxInFlight) maxInFlight = inFlight;
+            await new Promise((resolve) => setTimeout(resolve, input.delayMs));
+            inFlight -= 1;
+            return { id: input.id };
+          },
+        },
+      ]);
+
+      let turn = 0;
+      const model: AgentChatModel = {
+        name: "parallel-mock",
+        async invoke(messages) {
+          turn += 1;
+          if (turn === 1) {
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "c1",
+                  name: "test.slow_read",
+                  args: { id: "first", delayMs: 80 },
+                },
+                {
+                  id: "c2",
+                  name: "test.slow_read",
+                  args: { id: "second", delayMs: 20 },
+                },
+                {
+                  id: "c3",
+                  name: "test.slow_read",
+                  args: { id: "third", delayMs: 50 },
+                },
+              ],
+            });
+          }
+          for (const msg of messages) {
+            if (msg._getType() === "tool") {
+              seenOrder.push(String(msg.content));
+            }
+          }
+          return new AIMessage({ content: "Done." });
+        },
+      };
+
+      const graph = buildAgentGraph({
+        repository: repo,
+        toolRegistry: registry,
+        model,
+        checkpointer: new MemorySaver() as unknown as PostgresSaver,
+        maxToolIterations: 5,
+        getSignal: () => new AbortController().signal,
+      });
+
+      await graph.invoke(
+        {
+          conversationId: ctx.conversationId,
+          runId: ctx.runId,
+          userId: ctx.userId,
+          messages: [new HumanMessage("Fetch three items")],
+          iteration: 0,
+          status: "running",
+        },
+        { configurable: { thread_id: `parallel:${ctx.runId}` } },
+      );
+
+      expect(maxInFlight).toBe(3);
+      expect(seenOrder).toEqual([
+        JSON.stringify({ id: "first" }),
+        JSON.stringify({ id: "second" }),
+        JSON.stringify({ id: "third" }),
+      ]);
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it("strips provider thought signatures from event toolCallId values", () => {
+    expect(sanitizeEventToolCallId("call_12345")).toBe("call_12345");
+    expect(
+      sanitizeEventToolCallId(`call_98765__thought__${"A".repeat(2000)}`),
+    ).toBe("call_98765");
+
+    const veryLong = `call_${"x".repeat(300)}`;
+    const first = sanitizeEventToolCallId(veryLong);
+    const second = sanitizeEventToolCallId(veryLong);
+    expect(first).toBe(second);
+    expect(first.length).toBeLessThanOrEqual(128);
   });
 });

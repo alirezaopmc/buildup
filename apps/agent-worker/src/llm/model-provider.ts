@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DEFAULT_CONVERSATION_TITLE } from "@buildup/shared";
 import {
   AIMessage,
+  type AIMessageChunk,
   type BaseMessage,
   HumanMessage,
   SystemMessage,
@@ -15,12 +16,73 @@ import type { AgentWorkerConfig } from "../config/env.js";
 import type { UserLlmSettingsRow } from "../db/run-repository.js";
 import type { ToolBindingDescriptor } from "../tools/registry.js";
 
+export interface AgentModelInvokeOptions {
+  signal?: AbortSignal;
+}
+
+export interface AgentModelStreamOptions extends AgentModelInvokeOptions {
+  onTextDelta?: (delta: string) => void | Promise<void>;
+}
+
 export interface AgentChatModel {
   readonly name: string;
   invoke(
     messages: BaseMessage[],
-    options?: { signal?: AbortSignal },
+    options?: AgentModelInvokeOptions,
   ): Promise<AIMessage>;
+  stream?(
+    messages: BaseMessage[],
+    options?: AgentModelStreamOptions,
+  ): Promise<AIMessage>;
+}
+
+function getDeltaText(message: BaseMessage | undefined): string {
+  if (!message) {
+    return "";
+  }
+  if (typeof message.content === "string") {
+    return message.content;
+  }
+  return message.content
+    .map((part) => {
+      if (typeof part === "string") {
+        return part;
+      }
+      if (part && typeof part === "object" && "text" in part) {
+        return String(part.text);
+      }
+      return "";
+    })
+    .join("");
+}
+
+function normalizeToolCallsMessage(
+  response: AIMessage,
+  canonicalByWireName: Map<string, string>,
+): AIMessage {
+  if (Array.isArray(response.tool_calls) && response.tool_calls.length > 0) {
+    const normalizedCalls = response.tool_calls.map((call) => ({
+      ...call,
+      name: canonicalByWireName.get(call.name) ?? call.name,
+    }));
+    const changed = normalizedCalls.some(
+      (call, idx) => call.name !== response.tool_calls?.[idx]?.name,
+    );
+    if (changed) {
+      return new AIMessage({
+        content: response.content,
+        tool_calls: normalizedCalls,
+        invalid_tool_calls: response.invalid_tool_calls,
+        additional_kwargs: response.additional_kwargs,
+        response_metadata: response.response_metadata,
+        ...(response.usage_metadata
+          ? { usage_metadata: response.usage_metadata }
+          : {}),
+        ...(response.id ? { id: response.id } : {}),
+      });
+    }
+  }
+  return response;
 }
 
 function getTextContent(message: BaseMessage | undefined): string {
@@ -467,6 +529,13 @@ export async function createChatModelForUser(
   const bound =
     wireTools.length > 0 ? baseModel.bindTools(wireTools) : baseModel;
 
+  const redactError = (err: unknown): never => {
+    if (err instanceof Error && apiKey && err.message.includes(apiKey)) {
+      throw new Error(err.message.split(apiKey).join("[REDACTED]"));
+    }
+    throw err;
+  };
+
   return {
     name: `openai:${modelName}`,
     async invoke(messages, options) {
@@ -475,35 +544,60 @@ export async function createChatModelForUser(
           signal: options?.signal,
         });
         if (response instanceof AIMessage) {
-          if (
-            Array.isArray(response.tool_calls) &&
-            response.tool_calls.length > 0
-          ) {
-            const normalizedCalls = response.tool_calls.map((call) => ({
-              ...call,
-              name: canonicalByWireName.get(call.name) ?? call.name,
-            }));
-            const changed = normalizedCalls.some(
-              (call, idx) => call.name !== response.tool_calls?.[idx]?.name,
-            );
-            if (changed) {
-              return new AIMessage({
-                content: response.content,
-                tool_calls: normalizedCalls,
-                additional_kwargs: response.additional_kwargs,
-                response_metadata: response.response_metadata,
-                ...(response.id ? { id: response.id } : {}),
-              });
-            }
-          }
-          return response;
+          return normalizeToolCallsMessage(response, canonicalByWireName);
         }
         return new AIMessage({ content: getTextContent(response) });
       } catch (err) {
-        if (err instanceof Error && apiKey && err.message.includes(apiKey)) {
-          throw new Error(err.message.split(apiKey).join("[REDACTED]"));
+        return redactError(err);
+      }
+    },
+    async stream(messages, options) {
+      try {
+        const stream = await bound.stream(messages, {
+          signal: options?.signal,
+        });
+        let accumulated: AIMessageChunk | null = null;
+        let sawToolCalls = false;
+        for await (const chunk of stream) {
+          if (options?.signal?.aborted) {
+            throw new Error("Aborted");
+          }
+          const aiChunk = chunk;
+          accumulated = accumulated ? accumulated.concat(aiChunk) : aiChunk;
+          if (
+            (Array.isArray(aiChunk.tool_call_chunks) &&
+              aiChunk.tool_call_chunks.length > 0) ||
+            (Array.isArray(aiChunk.tool_calls) &&
+              aiChunk.tool_calls.length > 0) ||
+            (Array.isArray(accumulated.tool_calls) &&
+              accumulated.tool_calls.length > 0)
+          ) {
+            sawToolCalls = true;
+          }
+          if (!sawToolCalls && options?.onTextDelta) {
+            const delta = getDeltaText(aiChunk);
+            if (delta.length > 0) {
+              await options.onTextDelta(delta);
+            }
+          }
         }
-        throw err;
+        if (!accumulated) {
+          return new AIMessage({ content: "" });
+        }
+        const message = new AIMessage({
+          content: accumulated.content,
+          tool_calls: accumulated.tool_calls,
+          invalid_tool_calls: accumulated.invalid_tool_calls,
+          additional_kwargs: accumulated.additional_kwargs,
+          response_metadata: accumulated.response_metadata,
+          ...(accumulated.usage_metadata
+            ? { usage_metadata: accumulated.usage_metadata }
+            : {}),
+          ...(accumulated.id ? { id: accumulated.id } : {}),
+        });
+        return normalizeToolCallsMessage(message, canonicalByWireName);
+      } catch (err) {
+        return redactError(err);
       }
     },
   };
