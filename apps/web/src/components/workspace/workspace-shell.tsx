@@ -25,9 +25,11 @@ import {
 import {
   ArrowRightOnRectangleIcon,
   Bars3Icon,
+  BoltIcon,
   ChartBarIcon,
   ChatBubbleLeftIcon,
   ClipboardDocumentListIcon,
+  Cog6ToothIcon,
   ExternalLinkIcon,
   GlobeAltIcon,
   HistoryIcon,
@@ -57,6 +59,7 @@ import {
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 
 import { CopilotPanel } from "./copilot-panel";
+import { LlmSettingsDialog } from "./llm-settings-dialog";
 import {
   isSourceInspectorTab,
   type SourceInspectorTab,
@@ -114,13 +117,16 @@ function WorkspaceNavItems({
   const tPages = useTranslations("pages");
   const tSources = useTranslations("sources");
   const tCopilot = useTranslations("copilot");
+  const tAssistant = useTranslations("assistant");
   const { pages, threads, setCreatePageOpen } = useWorkspace();
 
   const isOverview = pathname === "/workspace";
   const isPagesRoute =
     pathname === "/workspace/pages" || pathname.startsWith("/workspace/pages/");
   const isSourceRoute = pathname.startsWith("/workspace/sources");
-  const isAssistantRoute = pathname.startsWith("/workspace/assistant");
+  const isAssistantRoute =
+    pathname.startsWith("/workspace/assistant") ||
+    pathname.startsWith("/workspace/agent");
 
   const pageSubItems = useMemo(
     () => [
@@ -187,6 +193,13 @@ function WorkspaceNavItems({
   const assistantSubItems = useMemo(
     () => [
       {
+        key: "agentic-chat",
+        href: "/workspace/agent",
+        label: tAssistant("title"),
+        active: pathname.startsWith("/workspace/agent"),
+        icon: BoltIcon,
+      },
+      {
         key: "new-conversation",
         href: "/workspace/assistant",
         label: tCopilot("newConversation"),
@@ -204,7 +217,7 @@ function WorkspaceNavItems({
         };
       }),
     ],
-    [pathname, tCopilot, threads],
+    [pathname, tAssistant, tCopilot, threads],
   );
 
   return (
@@ -265,11 +278,14 @@ function WorkspaceNavItems({
 function WorkspaceNavFooter({
   locale,
   onNavigate,
+  onOpenLlmSettings,
 }: {
   locale: Locale;
   onNavigate?: () => void;
+  onOpenLlmSettings: () => void;
 }) {
   const tWs = useTranslations("workspace");
+  const tLlm = useTranslations("llmSettings");
   const { user, handleLogout } = useWorkspace();
 
   return (
@@ -297,6 +313,19 @@ function WorkspaceNavFooter({
           className="w-full justify-start"
           onClick={() => {
             onNavigate?.();
+            onOpenLlmSettings();
+          }}
+        >
+          <Cog6ToothIcon className="size-4" aria-hidden />
+          <span>{tLlm("menuItem")}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="w-full justify-start"
+          onClick={() => {
+            onNavigate?.();
             void handleLogout();
           }}
         >
@@ -316,6 +345,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const tPages = useTranslations("pages");
   const tSources = useTranslations("sources");
   const tCopilot = useTranslations("copilot");
+  const tAssistant = useTranslations("assistant");
   const tCommon = useTranslations("common");
   const pathname = usePathname();
   const router = useRouter();
@@ -342,6 +372,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const [newPageTitle, setNewPageTitle] = useState("");
   const [creating, setCreating] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
+  const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1024px)");
@@ -352,7 +383,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   }, []);
 
   const sourceId = activeSource?.id ?? "fryto-prod";
-  const isAssistantRoute = pathname.startsWith("/workspace/assistant");
+  const isAgentRoute = pathname.startsWith("/workspace/agent");
+  const isAssistantRoute =
+    pathname.startsWith("/workspace/assistant") || isAgentRoute;
 
   const handlePanelThreadChange = useCallback(
     (nextThreadId: string | null) => {
@@ -428,7 +461,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         id: "assistant",
         href: "/workspace/assistant",
         label: tWs("tabs.assistant"),
-        icon: <ChatBubbleLeftIcon className="size-5" aria-hidden />,
+        icon: <BoltIcon className="size-5" aria-hidden />,
       },
       {
         id: "source",
@@ -455,6 +488,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   }
 
   const pageHeaderTitle = useMemo(() => {
+    if (isAgentRoute) return tAssistant("title");
     if (isAssistantRoute) return tCopilot("title");
     if (pathname.startsWith("/workspace/sources")) return tSources("title");
     if (pathname === "/workspace/pages") return tPages("title");
@@ -465,7 +499,17 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       return pages.find((page) => page.slug === slug)?.title ?? tPages("title");
     }
     return tWs("tabs.overview");
-  }, [isAssistantRoute, pages, pathname, tCopilot, tPages, tSources, tWs]);
+  }, [
+    isAgentRoute,
+    isAssistantRoute,
+    pages,
+    pathname,
+    tAssistant,
+    tCopilot,
+    tPages,
+    tSources,
+    tWs,
+  ]);
 
   const closeMenu = () => setMenuOpen(false);
 
@@ -496,7 +540,12 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               </Link>
             </div>
           }
-          footer={<WorkspaceNavFooter locale={locale} />}
+          footer={
+            <WorkspaceNavFooter
+              locale={locale}
+              onOpenLlmSettings={() => setLlmSettingsOpen(true)}
+            />
+          }
         >
           <div className="px-1 py-2">
             <WorkspaceNavItems
@@ -628,7 +677,11 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           </div>
 
           <SheetFooter className="border-t border-border/70 px-4 py-4">
-            <WorkspaceNavFooter locale={locale} onNavigate={closeMenu} />
+            <WorkspaceNavFooter
+              locale={locale}
+              onNavigate={closeMenu}
+              onOpenLlmSettings={() => setLlmSettingsOpen(true)}
+            />
           </SheetFooter>
         </SheetContent>
       </Sheet>
@@ -686,6 +739,12 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           </div>
         </SheetContent>
       </Sheet>
+
+      {/* LLM Settings Dialog */}
+      <LlmSettingsDialog
+        open={llmSettingsOpen}
+        onOpenChange={setLlmSettingsOpen}
+      />
 
       {/* Create Page Dialog */}
       <Dialog open={createPageOpen} onOpenChange={setCreatePageOpen}>

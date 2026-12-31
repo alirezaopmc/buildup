@@ -41,6 +41,7 @@ Each fact lives in **one** canonical home. Link across documents instead of dupl
 | UI owner decisions | `ui/decisions.md` | Append-only log | Record owner UI/flow approvals the same day |
 | QA traceability | `product/qa-traceability.md` | Evidence table | Map `F-*` / `UF-F-*` IDs to verification evidence |
 | Architecture decisions (ADRs) | `decisions/` | Numbered records | Copy from `_template.md`; statuses `proposed \| accepted \| deprecated \| superseded` |
+| Deployment & operations | [deployment.md](deployment.md) | Operations guide | Local startup, env vars, container topology, Playwright egress isolation, secrets, operational endpoints |
 | Dev edge config | `infra/buildup.caddy` | Reference config | Caddy route snippet for `buildup.demo.manova.space` |
 
 ## Traceability ID rules

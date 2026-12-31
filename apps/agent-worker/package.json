@@ -1,0 +1,31 @@
+{
+  "name": "@buildup/agent-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/main.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@buildup/shared": "workspace:*",
+    "@langchain/core": "1.5.7",
+    "@langchain/langgraph": "1.8.2",
+    "@langchain/langgraph-checkpoint-postgres": "1.2.0",
+    "@langchain/openai": "1.9.1",
+    "bullmq": "6.9.3",
+    "dotenv": "^16.6.1",
+    "ioredis": "6.2.0",
+    "pg": "^8.20.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@manovaspace/tsconfig": "^0.1.2",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.18.0",
+    "typescript": "^6.0.3"
+  }
+}
