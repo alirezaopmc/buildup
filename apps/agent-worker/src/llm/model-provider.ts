@@ -320,7 +320,27 @@ export async function createChatModelForUser(
     configuration: { baseURL: safeBaseUrl },
   });
 
-  const bound = tools.length > 0 ? baseModel.bindTools(tools) : baseModel;
+  const canonicalByWireName = new Map<string, string>();
+  const wireTools = tools.map((tool) => {
+    const canonicalName = tool.function.name;
+    const wireName = canonicalName.includes(".")
+      ? canonicalName.replaceAll(".", "__")
+      : canonicalName;
+    canonicalByWireName.set(wireName, canonicalName);
+    if (wireName === canonicalName) {
+      return tool;
+    }
+    return {
+      ...tool,
+      function: {
+        ...tool.function,
+        name: wireName,
+      },
+    };
+  });
+
+  const bound =
+    wireTools.length > 0 ? baseModel.bindTools(wireTools) : baseModel;
 
   return {
     name: `openai:${userSettings.model}`,
@@ -330,6 +350,27 @@ export async function createChatModelForUser(
           signal: options?.signal,
         });
         if (response instanceof AIMessage) {
+          if (
+            Array.isArray(response.tool_calls) &&
+            response.tool_calls.length > 0
+          ) {
+            const normalizedCalls = response.tool_calls.map((call) => ({
+              ...call,
+              name: canonicalByWireName.get(call.name) ?? call.name,
+            }));
+            const changed = normalizedCalls.some(
+              (call, idx) => call.name !== response.tool_calls?.[idx]?.name,
+            );
+            if (changed) {
+              return new AIMessage({
+                content: response.content,
+                tool_calls: normalizedCalls,
+                additional_kwargs: response.additional_kwargs,
+                response_metadata: response.response_metadata,
+                ...(response.id ? { id: response.id } : {}),
+              });
+            }
+          }
           return response;
         }
         return new AIMessage({ content: getTextContent(response) });

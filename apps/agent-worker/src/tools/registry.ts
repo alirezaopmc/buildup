@@ -102,7 +102,9 @@ function schemaToDescriptorParameters(
 
 export interface WorkerToolContext {
   userId: string;
+  conversationId: string;
   runId: string;
+  activeBrowserSessionId: string | null;
   signal: AbortSignal;
 }
 
@@ -264,6 +266,8 @@ export class WorkerToolRegistry {
 
   async executeIdempotent(params: {
     runId: string;
+    conversationId?: string;
+    activeBrowserSessionId?: string | null;
     userId: string;
     toolName: string;
     idempotencyKey: string;
@@ -304,7 +308,9 @@ export class WorkerToolRegistry {
     try {
       const result = await tool.execute(parsedInput, {
         userId: params.userId,
+        conversationId: params.conversationId ?? "",
         runId: params.runId,
+        activeBrowserSessionId: params.activeBrowserSessionId ?? null,
         signal: combinedSignal,
       });
       const safeOutput = redactRecord(result);

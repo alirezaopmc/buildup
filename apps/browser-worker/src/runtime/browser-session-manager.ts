@@ -33,8 +33,9 @@ const MAX_ARIA_SNAPSHOT_BYTES = 16 * 1024;
 const DEFAULT_NAV_TIMEOUT_MS = 30_000;
 const DEFAULT_ACTION_TIMEOUT_MS = 15_000;
 const SECRET_FILL_TIMEOUT_MS = 10_000;
-const SECRET_SUBMIT_LOAD_TIMEOUT_MS = 5_000;
-const SECRET_SUBMIT_SETTLE_MS = 150;
+const SECRET_SUBMIT_URL_WAIT_MS = 4_000;
+const SECRET_SUBMIT_NETWORKIDLE_MS = 2_500;
+const SECRET_SUBMIT_SETTLE_MS = 300;
 const HEX_KEY_REGEX = /^[0-9a-fA-F]{64}$/;
 const DEFAULT_PASSWORD_SELECTOR = 'input[type="password"]';
 const DEFAULT_OTP_SELECTOR =
@@ -697,6 +698,61 @@ export class BrowserSessionManager {
       case "get_page_info": {
         const url = safePageUrl(page);
         const title = await safePageTitle(page);
+        let interactiveElements: Array<{
+          tag: string;
+          type: string | null;
+          id: string | null;
+          name: string | null;
+          placeholder: string | null;
+          text: string | null;
+          selector: string;
+        }> = [];
+        try {
+          interactiveElements = await page.evaluate<
+            Array<{
+              tag: string;
+              type: string | null;
+              id: string | null;
+              name: string | null;
+              placeholder: string | null;
+              text: string | null;
+              selector: string;
+            }>
+          >(`(() => {
+            const nodes = Array.from(document.querySelectorAll("input, button, a, select, textarea"));
+            const items = [];
+            for (const el of nodes) {
+              if (items.length >= 40) break;
+              const style = window.getComputedStyle(el);
+              if (style.display === "none" || style.visibility === "hidden" || el.getAttribute("aria-hidden") === "true") continue;
+              const rect = el.getBoundingClientRect();
+              if (rect.width === 0 && rect.height === 0) continue;
+              const tag = el.tagName.toLowerCase();
+              const type = el.getAttribute("type");
+              const id = el.id ? el.id.trim() : null;
+              const name = el.getAttribute("name") ? el.getAttribute("name").trim() : null;
+              const placeholder = el.getAttribute("placeholder") ? el.getAttribute("placeholder").trim() : null;
+              const rawText = (el.getAttribute("aria-label") || el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 80);
+              const text = tag === "input" ? null : (rawText || null);
+              let selector = tag;
+              if (id) {
+                selector = "#" + CSS.escape(id);
+              } else if (name) {
+                selector = tag + '[name="' + name.replace(/"/g, '\\\\"') + '"]';
+              } else if (tag === "button" && type === "submit") {
+                selector = 'button[type="submit"]';
+              } else if ((tag === "button" || tag === "a") && rawText) {
+                selector = tag + ':has-text("' + rawText.replace(/"/g, '\\\\"') + '")';
+              } else if (type) {
+                selector = tag + '[type="' + type.replace(/"/g, '\\\\"') + '"]';
+              }
+              items.push({ tag, type, id, name, placeholder, text, selector });
+            }
+            return items;
+          })()`);
+        } catch {
+          interactiveElements = [];
+        }
         return {
           ...base,
           status: "completed",
@@ -705,6 +761,7 @@ export class BrowserSessionManager {
             title,
             pageId: session.activePageId,
             pageCount: session.pages.size,
+            interactiveElements,
           },
           currentUrl: url,
           pageTitle: title,
@@ -1022,6 +1079,7 @@ export class BrowserSessionManager {
           }
 
           if (payload.submit !== false) {
+            const preSubmitUrl = page.url();
             if (payload.submitSelector) {
               await page
                 .locator(payload.submitSelector)
@@ -1034,8 +1092,13 @@ export class BrowserSessionManager {
                 .press("Enter", { timeout: SECRET_FILL_TIMEOUT_MS });
             }
             await page
-              .waitForLoadState("domcontentloaded", {
-                timeout: SECRET_SUBMIT_LOAD_TIMEOUT_MS,
+              .waitForURL((u) => u.toString() !== preSubmitUrl, {
+                timeout: SECRET_SUBMIT_URL_WAIT_MS,
+              })
+              .catch(() => undefined);
+            await page
+              .waitForLoadState("networkidle", {
+                timeout: SECRET_SUBMIT_NETWORKIDLE_MS,
               })
               .catch(() => undefined);
             await page

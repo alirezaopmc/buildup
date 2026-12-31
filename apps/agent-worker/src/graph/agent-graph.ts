@@ -276,8 +276,13 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
     const hasToolCalls =
       Array.isArray(response.tool_calls) && response.tool_calls.length > 0;
 
-    if (!hasToolCalls) {
-      const text = messageText(response);
+    const hitIterationLimit =
+      hasToolCalls && nextIteration >= deps.maxToolIterations;
+
+    if (!hasToolCalls || hitIterationLimit) {
+      const text = hasToolCalls
+        ? `Stopped after reaching the maximum tool iteration limit (${deps.maxToolIterations}). Please review the completed tool steps above or send a follow-up message to continue.`
+        : messageText(response);
       const messageId = await deps.repository.saveAssistantMessage(
         state.conversationId,
         state.runId,
@@ -309,7 +314,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
       messages: [response],
       iteration: nextIteration,
       completedSteps: [`reasoning_${nextIteration}`],
-      status: hasToolCalls ? "running" : "completed",
+      status: hasToolCalls && !hitIterationLimit ? "running" : "completed",
     };
   };
 
@@ -323,6 +328,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
       return { completedSteps: ["execute_tools_empty"] };
     }
 
+    let nextBrowserSessionId = state.activeBrowserSessionId;
     const toolMessages: ToolMessage[] = [];
     for (let idx = 0; idx < lastMessage.tool_calls.length; idx += 1) {
       await assertNotCancelled(state.runId);
@@ -347,12 +353,22 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
       try {
         const res = await deps.toolRegistry.executeIdempotent({
           runId: state.runId,
+          conversationId: state.conversationId,
+          activeBrowserSessionId: nextBrowserSessionId,
           userId: state.userId,
           toolName: call.name,
           idempotencyKey,
           rawArgs: call.args ?? {},
           signal,
         });
+
+        if (
+          call.name === "browser.open" &&
+          typeof res.output.sessionId === "string" &&
+          res.output.sessionId.length > 0
+        ) {
+          nextBrowserSessionId = res.output.sessionId;
+        }
 
         await deps.repository.appendEvent(
           state.conversationId,
@@ -398,6 +414,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
 
     return {
       messages: toolMessages,
+      activeBrowserSessionId: nextBrowserSessionId,
       completedSteps: [`tools_${state.iteration}`],
     };
   };

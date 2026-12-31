@@ -128,6 +128,23 @@ export const SourceSummarySchema = z.object({
 });
 export type SourceSummary = z.infer<typeof SourceSummarySchema>;
 
+export const CreateDynamicSourceRequestSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9][a-z0-9_-]{1,63}$/)
+    .optional(),
+  name: LocalizedTextSchema,
+  baseUrl: z.string().url().max(2048),
+  authType: SourceAuthTypeSchema.default("user_pass"),
+  status: SourceStatusSchema.default("live"),
+  packId: z.string().trim().min(1).max(64).default("web-dynamic"),
+});
+export type CreateDynamicSourceRequest = z.infer<
+  typeof CreateDynamicSourceRequestSchema
+>;
+
 export const CapabilityQueryRequestSchema = z.object({
   params: z.record(z.string(), z.unknown()).default({}),
 });
