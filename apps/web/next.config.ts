@@ -16,6 +16,17 @@ const nextConfig: NextConfig = {
   experimental: {
     turbopackMemoryEviction: "auto",
   },
+  async rewrites() {
+    const apiTarget =
+      process.env.API_INTERNAL_URL ??
+      `http://${process.env.API_HOST ?? "127.0.0.1"}:${process.env.API_PORT ?? "10076"}`;
+    return [
+      {
+        source: "/api/:path*",
+        destination: `${apiTarget}/api/:path*`,
+      },
+    ];
+  },
 };
 
 export default withNextIntl(nextConfig);

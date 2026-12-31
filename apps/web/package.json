@@ -17,7 +17,8 @@
     "next": "16.4.6",
     "next-intl": "^4.17.5",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@manovaspace/tsconfig": "^0.1.2",
