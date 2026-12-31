@@ -593,6 +593,12 @@ export const sources = pgTable(
     capabilityCount: integer("capability_count").notNull().default(0),
     routeCount: integer("route_count").notNull().default(0),
     manifestData: jsonb("manifest_json").$type<SourceManifestData | null>(),
+    encryptedAuthStateRef: varchar("encrypted_auth_state_ref", {
+      length: 512,
+    }),
+    authStateUpdatedAt: timestamp("auth_state_updated_at", {
+      withTimezone: true,
+    }),
     lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
     lastCheckLatencyMs: integer("last_check_latency_ms"),
     lastCheckStatusCode: integer("last_check_status_code"),

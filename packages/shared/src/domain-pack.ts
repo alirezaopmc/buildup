@@ -67,6 +67,7 @@ export const CapabilityDefinitionSchema = z.object({
   mutating: z.literal(false),
   httpMethod: ReadOnlyHttpMethodSchema.default("GET"),
   endpointPath: z.string().min(1).optional(),
+  itemsPath: z.string().min(1).optional(),
   parameters: z.array(CapabilityParameterSchema).default([]),
   recommendedWidgets: z.array(z.string().min(1)).default([]),
   unit: z.string().min(1).optional(),

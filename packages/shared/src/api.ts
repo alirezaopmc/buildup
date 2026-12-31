@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { AggregateSpecSchema } from "./aggregation.js";
 import {
   CapabilityDefinitionSchema,
   DataModeSchema,
@@ -133,6 +134,8 @@ export const SourceSummarySchema = z.object({
   lastError: z.string().nullable().optional(),
   hasCredentials: z.boolean().optional(),
   credentialUsernameHint: z.string().nullable().optional(),
+  hasAuthState: z.boolean().optional(),
+  authStateUpdatedAt: z.string().nullable().optional(),
 });
 export type SourceSummary = z.infer<typeof SourceSummarySchema>;
 
@@ -185,6 +188,50 @@ export const SaveSourceMapRequestSchema = z.object({
   docs: z.array(SourceDocEntrySchema).max(50).default([]),
 });
 export type SaveSourceMapRequest = z.infer<typeof SaveSourceMapRequestSchema>;
+
+export const SourceQueryPaginationSchema = z.object({
+  pageParam: z.string().min(1).max(64).default("page"),
+  limitParam: z.string().min(1).max(64).optional(),
+  limit: z.number().int().positive().max(500).optional(),
+  startPage: z.number().int().positive().default(1),
+  maxPages: z.number().int().positive().max(25).default(10),
+  itemsPath: z.string().min(1).max(128).optional(),
+});
+export type SourceQueryPagination = z.infer<typeof SourceQueryPaginationSchema>;
+
+export const SourceQueryRequestSchema = z.object({
+  path: z.string().min(1).max(2048),
+  query: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .optional(),
+  pagination: SourceQueryPaginationSchema.optional(),
+  aggregate: AggregateSpecSchema.optional(),
+  timeoutMs: z.number().int().positive().max(30_000).optional().default(15_000),
+});
+export type SourceQueryRequest = z.infer<typeof SourceQueryRequestSchema>;
+
+export const SourceQueryResponseSchema = z.object({
+  ok: z.boolean(),
+  status: z.enum([
+    "ok",
+    "needs_reauth",
+    "not_json",
+    "http_error",
+    "network_error",
+  ]),
+  httpStatus: z.number().int().nullable(),
+  url: z.string(),
+  contentType: z.string().nullable(),
+  pagesFetched: z.number().int().nonnegative(),
+  truncated: z.boolean(),
+  itemsPath: z.string().nullable(),
+  itemCount: z.number().int().nonnegative().nullable(),
+  items: z.array(z.record(z.string(), z.unknown())).optional(),
+  data: z.unknown().optional(),
+  aggregation: z.record(z.string(), z.unknown()).optional(),
+  error: z.string().optional(),
+});
+export type SourceQueryResponse = z.infer<typeof SourceQueryResponseSchema>;
 
 export const SourceCheckResponseSchema = z.object({
   source: SourceSummarySchema,

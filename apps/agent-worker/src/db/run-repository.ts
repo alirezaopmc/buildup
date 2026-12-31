@@ -56,6 +56,7 @@ export interface SourceContextRow {
   route_count: number;
   capability_count: number;
   manifest_json: SourceManifestData | null;
+  has_auth_state?: boolean;
 }
 
 export interface PendingInterruptRow {
@@ -105,7 +106,8 @@ export class RunRepository {
   ): Promise<SourceContextRow | null> {
     const res = await this.pool.query<SourceContextRow>(
       `
-        SELECT id, name_fa, name_en, base_url, auth_type, status, route_count, capability_count, manifest_json
+        SELECT id, name_fa, name_en, base_url, auth_type, status, route_count, capability_count, manifest_json,
+               (encrypted_auth_state_ref IS NOT NULL) AS has_auth_state
         FROM sources
         WHERE user_id = $1 AND (id::text = $2 OR slug = LOWER($2))
         LIMIT 1
@@ -113,6 +115,80 @@ export class RunRepository {
       [userId, sourceId],
     );
     return res.rows[0] ?? null;
+  }
+
+  async getBrowserSessionCurrentUrl(
+    userId: string,
+    sessionId: string,
+  ): Promise<string | null> {
+    const res = await this.pool.query<{ current_url: string | null }>(
+      `
+        SELECT current_url
+        FROM browser_sessions
+        WHERE id = $1 AND user_id = $2
+        LIMIT 1
+      `,
+      [sessionId, userId],
+    );
+    return res.rows[0]?.current_url ?? null;
+  }
+
+  async findSourceByUrlOrigin(
+    userId: string,
+    targetUrl: string,
+  ): Promise<SourceContextRow | null> {
+    let targetOrigin: string;
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return null;
+      }
+      targetOrigin = parsed.origin.toLowerCase();
+    } catch {
+      return null;
+    }
+
+    const res = await this.pool.query<
+      SourceContextRow & { has_credentials: boolean }
+    >(
+      `
+        SELECT s.id, s.name_fa, s.name_en, s.base_url, s.auth_type, s.status,
+               s.route_count, s.capability_count, s.manifest_json,
+               (s.encrypted_auth_state_ref IS NOT NULL) AS has_auth_state,
+               (sc.id IS NOT NULL) AS has_credentials
+        FROM sources s
+        LEFT JOIN source_credentials sc ON sc.source_id = s.id AND sc.user_id = s.user_id
+        WHERE s.user_id = $1
+        ORDER BY (sc.id IS NOT NULL) DESC, s.updated_at DESC
+      `,
+      [userId],
+    );
+
+    for (const row of res.rows) {
+      try {
+        const parsed = new URL(row.base_url);
+        if (
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+          parsed.origin.toLowerCase() === targetOrigin
+        ) {
+          return {
+            id: row.id,
+            name_fa: row.name_fa,
+            name_en: row.name_en,
+            base_url: row.base_url,
+            auth_type: row.auth_type,
+            status: row.status,
+            route_count: row.route_count,
+            capability_count: row.capability_count,
+            manifest_json: row.manifest_json,
+            has_auth_state: row.has_auth_state,
+          };
+        }
+      } catch {
+        // Skip malformed stored base_url
+      }
+    }
+    return null;
   }
 
   async getLastConversationSourceId(
@@ -434,6 +510,22 @@ export class RunRepository {
     );
   }
 
+  async cancelToolExecution(
+    executionId: string,
+    error: Record<string, unknown>,
+  ): Promise<void> {
+    await this.pool.query(
+      `
+        UPDATE tool_executions
+        SET status = 'cancelled',
+            error = $2::jsonb,
+            completed_at = NOW()
+        WHERE id = $1
+      `,
+      [executionId, JSON.stringify(redactRecord(error))],
+    );
+  }
+
   async findOrCreatePendingInterrupt(params: {
     runId: string;
     conversationId: string;
@@ -517,15 +609,21 @@ export class RunRepository {
 
       const insertedRow = insertRes.rows[0];
       if (insertedRow) {
-        await client.query(
+        const pausedRes = await client.query(
           `
             UPDATE agent_runs
             SET status = $2,
                 updated_at = NOW()
             WHERE id = $1
+              AND status NOT IN ('completed', 'failed', 'cancelled')
+              AND cancel_requested_at IS NULL
           `,
           [params.runId, pausedRunStatus],
         );
+        if ((pausedRes.rowCount ?? 0) === 0) {
+          await client.query("ROLLBACK").catch(() => undefined);
+          throw new Error("Run cancelled");
+        }
         await client.query("COMMIT");
         return { interrupt: insertedRow, created: true };
       }
@@ -600,11 +698,11 @@ export class RunRepository {
     conversationId: string,
     runId: string,
     workerId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query(
+      const runRes = await client.query(
         `
           UPDATE agent_runs
           SET status = 'completed',
@@ -612,20 +710,27 @@ export class RunRepository {
               lease_owner = NULL,
               lease_expires_at = NULL,
               updated_at = NOW()
-          WHERE id = $1 AND lease_owner = $2
+          WHERE id = $1
+            AND lease_owner = $2
+            AND status NOT IN ('completed', 'failed', 'cancelled')
+            AND cancel_requested_at IS NULL
         `,
         [runId, workerId],
       );
-      await client.query(
-        `
-          UPDATE conversations
-          SET active_run_id = NULL,
-              updated_at = NOW()
-          WHERE id = $1 AND active_run_id = $2
-        `,
-        [conversationId, runId],
-      );
+      const transitioned = (runRes.rowCount ?? 0) > 0;
+      if (transitioned) {
+        await client.query(
+          `
+            UPDATE conversations
+            SET active_run_id = NULL,
+                updated_at = NOW()
+            WHERE id = $1 AND active_run_id = $2
+          `,
+          [conversationId, runId],
+        );
+      }
       await client.query("COMMIT");
+      return transitioned;
     } catch (err) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw err;
@@ -638,11 +743,14 @@ export class RunRepository {
     conversationId: string,
     runId: string,
     workerId: string,
-  ): Promise<void> {
+  ): Promise<{
+    transitioned: boolean;
+    cancelledInterrupts: Array<{ id: string; type: string }>;
+  }> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query(
+      const runRes = await client.query(
         `
           UPDATE agent_runs
           SET status = 'cancelled',
@@ -650,20 +758,38 @@ export class RunRepository {
               lease_owner = NULL,
               lease_expires_at = NULL,
               updated_at = NOW()
-          WHERE id = $1 AND (lease_owner = $2 OR lease_owner IS NULL)
+          WHERE id = $1
+            AND (lease_owner = $2 OR lease_owner IS NULL)
+            AND status NOT IN ('completed', 'failed', 'cancelled')
         `,
         [runId, workerId],
       );
-      await client.query(
-        `
-          UPDATE conversations
-          SET active_run_id = NULL,
-              updated_at = NOW()
-          WHERE id = $1 AND active_run_id = $2
-        `,
-        [conversationId, runId],
-      );
+      const transitioned = (runRes.rowCount ?? 0) > 0;
+      let cancelledInterrupts: Array<{ id: string; type: string }> = [];
+      if (transitioned) {
+        const interruptRes = await client.query<{ id: string; type: string }>(
+          `
+            UPDATE agent_interrupts
+            SET status = 'cancelled',
+                updated_at = NOW()
+            WHERE run_id = $1 AND status = 'pending'
+            RETURNING id, type
+          `,
+          [runId],
+        );
+        cancelledInterrupts = interruptRes.rows;
+        await client.query(
+          `
+            UPDATE conversations
+            SET active_run_id = NULL,
+                updated_at = NOW()
+            WHERE id = $1 AND active_run_id = $2
+          `,
+          [conversationId, runId],
+        );
+      }
       await client.query("COMMIT");
+      return { transitioned, cancelledInterrupts };
     } catch (err) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw err;
@@ -677,11 +803,11 @@ export class RunRepository {
     runId: string,
     workerId: string,
     error: Record<string, unknown>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query(
+      const runRes = await client.query(
         `
           UPDATE agent_runs
           SET status = 'failed',
@@ -690,20 +816,26 @@ export class RunRepository {
               lease_owner = NULL,
               lease_expires_at = NULL,
               updated_at = NOW()
-          WHERE id = $1 AND (lease_owner = $2 OR lease_owner IS NULL)
+          WHERE id = $1
+            AND (lease_owner = $2 OR lease_owner IS NULL)
+            AND status NOT IN ('completed', 'failed', 'cancelled')
         `,
         [runId, workerId, JSON.stringify(redactRecord(error))],
       );
-      await client.query(
-        `
-          UPDATE conversations
-          SET active_run_id = NULL,
-              updated_at = NOW()
-          WHERE id = $1 AND active_run_id = $2
-        `,
-        [conversationId, runId],
-      );
+      const transitioned = (runRes.rowCount ?? 0) > 0;
+      if (transitioned) {
+        await client.query(
+          `
+            UPDATE conversations
+            SET active_run_id = NULL,
+                updated_at = NOW()
+            WHERE id = $1 AND active_run_id = $2
+          `,
+          [conversationId, runId],
+        );
+      }
       await client.query("COMMIT");
+      return transitioned;
     } catch (err) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw err;

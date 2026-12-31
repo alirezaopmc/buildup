@@ -7,11 +7,12 @@ import {
   type ToolSource,
 } from "@buildup/shared";
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, notInArray, or } from "drizzle-orm";
 
 import { DbService } from "../db/db.service.js";
 import {
   type AgentRunRow,
+  agentInterrupts,
   agentRuns,
   conversations,
   type ToolExecutionRow,
@@ -112,9 +113,9 @@ export class RunsService {
 
     const now = new Date();
 
-    if (existing.status === "queued") {
-      const [cancelled] = await this.dbService.db.transaction(async (tx) => {
-        const rows = await tx
+    const immediatelyCancelled = await this.dbService.db.transaction(
+      async (tx) => {
+        const [cancelled] = await tx
           .update(agentRuns)
           .set({
             status: "cancelled",
@@ -124,42 +125,95 @@ export class RunsService {
             leaseExpiresAt: null,
             updatedAt: now,
           })
-          .where(and(eq(agentRuns.id, runId), eq(agentRuns.status, "queued")))
+          .where(
+            and(
+              eq(agentRuns.id, runId),
+              or(
+                inArray(agentRuns.status, [
+                  "queued",
+                  "waiting_for_user",
+                  "waiting_for_approval",
+                  "waiting_for_browser",
+                ]),
+                and(
+                  eq(agentRuns.status, "resuming"),
+                  or(
+                    isNull(agentRuns.leaseOwner),
+                    lt(agentRuns.leaseExpiresAt, now),
+                  ),
+                ),
+              ),
+            ),
+          )
           .returning();
 
-        if (rows[0]) {
-          await tx
-            .update(conversations)
-            .set({ activeRunId: null, updatedAt: now })
-            .where(
-              and(
-                eq(conversations.id, existing.conversationId),
-                eq(conversations.activeRunId, runId),
-              ),
-            );
+        if (!cancelled) {
+          return null;
         }
-        return rows;
-      });
 
-      if (cancelled) {
+        const cancelledInterrupts = await tx
+          .update(agentInterrupts)
+          .set({ status: "cancelled", updatedAt: now })
+          .where(
+            and(
+              eq(agentInterrupts.runId, runId),
+              eq(agentInterrupts.status, "pending"),
+            ),
+          )
+          .returning({
+            id: agentInterrupts.id,
+            type: agentInterrupts.type,
+          });
+
+        await tx
+          .update(conversations)
+          .set({ activeRunId: null, updatedAt: now })
+          .where(
+            and(
+              eq(conversations.id, existing.conversationId),
+              eq(conversations.activeRunId, runId),
+            ),
+          );
+
+        return { run: cancelled, cancelledInterrupts };
+      },
+    );
+
+    if (immediatelyCancelled) {
+      for (const interrupt of immediatelyCancelled.cancelledInterrupts) {
         await this.eventsService.appendEvent({
           conversationId: existing.conversationId,
           runId: existing.id,
-          eventType: "run.failed",
-          payload: { reason: "cancelled", message: "Run cancelled by user" },
+          eventType: "interrupt.cancelled",
+          payload: {
+            interruptId: interrupt.id,
+            type: interrupt.type,
+          },
         });
-        return {
-          runId: cancelled.id,
-          status: "cancelled",
-          cancelRequested: true,
-        };
       }
+      await this.eventsService.appendEvent({
+        conversationId: existing.conversationId,
+        runId: existing.id,
+        eventType: "run.failed",
+        payload: { reason: "cancelled", message: "Run cancelled by user" },
+      });
+      await this.queueService.publishRunCancel(runId);
+      return {
+        runId: immediatelyCancelled.run.id,
+        status: "cancelled",
+        cancelRequested: true,
+      };
     }
 
     await this.dbService.db
       .update(agentRuns)
       .set({ cancelRequestedAt: now, updatedAt: now })
-      .where(eq(agentRuns.id, runId));
+      .where(
+        and(
+          eq(agentRuns.id, runId),
+          notInArray(agentRuns.status, ["completed", "failed", "cancelled"]),
+        ),
+      );
 
     await this.queueService.publishRunCancel(runId);
 

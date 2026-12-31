@@ -1,4 +1,6 @@
 import {
+  AggregateSpecSchema,
+  aggregateRecords,
   InterruptFieldSchema,
   redactRecord,
   type ToolActionTier,
@@ -105,6 +107,7 @@ export interface WorkerToolContext {
   conversationId: string;
   runId: string;
   activeBrowserSessionId: string | null;
+  sourceId?: string | null;
   signal: AbortSignal;
 }
 
@@ -145,6 +148,10 @@ const CalculateInputSchema = z.object({
 
 const SummarizeMetricsInputSchema = z.object({
   values: z.array(z.number().finite()).min(1).max(1_000),
+});
+
+const AggregateRecordsInputSchema = AggregateSpecSchema.extend({
+  records: z.array(z.record(z.string(), z.unknown())).max(5_000),
 });
 
 export class WorkerToolRegistry {
@@ -221,6 +228,22 @@ export class WorkerToolRegistry {
         };
       },
     });
+
+    this.register({
+      id: "workspace.aggregate_records",
+      name: "workspace.aggregate_records",
+      description:
+        "Deterministically filter, group (including ISO and Jalali day/week/month date bucketing), and aggregate an array of row objects (count, sum, avg, min, max, conditional 'where'). Automatically normalizes Persian/Arabic digits and formatted currency numbers.",
+      source: "internal",
+      tier: "read",
+      timeoutMs: 5_000,
+      inputSchema: AggregateRecordsInputSchema,
+      execute: async (input) => {
+        const { records, ...spec } = input;
+        const result = aggregateRecords(records, spec);
+        return result as unknown as Record<string, unknown>;
+      },
+    });
   }
 
   register<TInput>(definition: WorkerToolDefinition<TInput>): void {
@@ -268,6 +291,7 @@ export class WorkerToolRegistry {
     runId: string;
     conversationId?: string;
     activeBrowserSessionId?: string | null;
+    sourceId?: string | null;
     userId: string;
     toolName: string;
     idempotencyKey: string;
@@ -311,6 +335,7 @@ export class WorkerToolRegistry {
         conversationId: params.conversationId ?? "",
         runId: params.runId,
         activeBrowserSessionId: params.activeBrowserSessionId ?? null,
+        sourceId: params.sourceId ?? null,
         signal: combinedSignal,
       });
       const safeOutput = redactRecord(result);
@@ -325,7 +350,13 @@ export class WorkerToolRegistry {
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      await this.repository.failToolExecution(begun.executionId, { message });
+      if (params.signal.aborted) {
+        await this.repository.cancelToolExecution(begun.executionId, {
+          message,
+        });
+      } else {
+        await this.repository.failToolExecution(begun.executionId, { message });
+      }
       throw err;
     }
   }

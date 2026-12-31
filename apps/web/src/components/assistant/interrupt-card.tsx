@@ -38,6 +38,7 @@ import { useTranslations } from "next-intl";
 import { type FormEvent, useMemo, useState } from "react";
 
 import {
+  ApiError,
   cancelInterrupt,
   respondInterrupt,
   respondSecretInterrupt,
@@ -227,10 +228,23 @@ export function InterruptCard({
         status: result.status,
       });
     } catch (err) {
-      // Also clear secret fields on error if desired? Keep blank for otp to avoid stale codes,
-      // clear passwords only on success so user can retry typos without frustration? Better:
-      // clear strictly on success or cancel, while keeping type="password".
-      setError(err instanceof Error ? err.message : t("secretSubmitError"));
+      if (
+        err instanceof ApiError &&
+        (err.status === 410 || err.status === 409)
+      ) {
+        clearSecretInputs();
+        setError(
+          err.status === 410
+            ? t("sessionUnavailableError")
+            : err.message || t("secretSubmitError"),
+        );
+        onUpdated({
+          ...interrupt,
+          status: err.status === 410 ? "failed" : interrupt.status,
+        });
+      } else {
+        setError(err instanceof Error ? err.message : t("secretSubmitError"));
+      }
     } finally {
       setSubmitting(false);
     }

@@ -23,6 +23,7 @@ import {
 } from "@nestjs/common";
 import { and, asc, eq, inArray, or } from "drizzle-orm";
 
+import { ArtifactsService } from "../artifacts/artifacts.service.js";
 import { SessionManagerService } from "../browser-sessions/session-manager.service.js";
 import { decryptSecret, encryptSecret } from "../common/crypto.js";
 import { validateExternalBaseUrl } from "../common/url-guard.js";
@@ -129,6 +130,10 @@ function toSourceSummary(
     lastError: row.lastError ?? null,
     hasCredentials: credMeta?.hasCredentials ?? false,
     credentialUsernameHint: credMeta?.usernameHint ?? null,
+    hasAuthState: Boolean(row.encryptedAuthStateRef),
+    authStateUpdatedAt: row.authStateUpdatedAt
+      ? row.authStateUpdatedAt.toISOString()
+      : null,
   };
 }
 
@@ -138,6 +143,7 @@ export class SourcesService {
     private readonly dbService: DbService,
     private readonly configService: AppConfigService,
     private readonly sessionManagerService: SessionManagerService,
+    private readonly artifactsService: ArtifactsService,
   ) {}
 
   private requireEncryptionKey(): string {
@@ -503,6 +509,14 @@ export class SourcesService {
           submit: params.submit ?? true,
         });
 
+      if (delivery.outcome === "authentication_success") {
+        await this.saveAuthStateFromBrowserSession(
+          userId,
+          source.id,
+          params.browserSessionId,
+        ).catch(() => undefined);
+      }
+
       return {
         delivered: true,
         outcome: delivery.outcome,
@@ -514,6 +528,63 @@ export class SourcesService {
         fields[key] = "";
         delete fields[key];
       }
+    }
+  }
+
+  async saveAuthStateFromBrowserSession(
+    userId: string,
+    idOrSlug: string,
+    browserSessionId: string,
+  ): Promise<{ sourceId: string; saved: true; updatedAt: string }> {
+    const source = await this.findSourceRow(userId, idOrSlug);
+    if (!source) {
+      throw new NotFoundException(`Source "${idOrSlug}" not found`);
+    }
+    const storageStateJson =
+      await this.sessionManagerService.exportStorageStateJson(
+        userId,
+        browserSessionId,
+      );
+    const { key } = await this.artifactsService.putEncryptedStorageState(
+      browserSessionId,
+      storageStateJson,
+    );
+    const now = new Date();
+    await this.dbService.db
+      .update(sources)
+      .set({
+        encryptedAuthStateRef: key,
+        authStateUpdatedAt: now,
+        updatedAt: now,
+      })
+      .where(and(eq(sources.id, source.id), eq(sources.userId, userId)));
+
+    return {
+      sourceId: source.id,
+      saved: true,
+      updatedAt: now.toISOString(),
+    };
+  }
+
+  async getDecryptedAuthState(
+    userId: string,
+    idOrSlug: string,
+  ): Promise<Record<string, unknown> | null> {
+    const source = await this.findSourceRow(userId, idOrSlug);
+    if (!source?.encryptedAuthStateRef) {
+      return null;
+    }
+    try {
+      const rawJson = await this.artifactsService.getEncryptedStorageState(
+        source.encryptedAuthStateRef,
+      );
+      const parsed: unknown = JSON.parse(rawJson);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+      return null;
+    } catch {
+      return null;
     }
   }
 

@@ -59,6 +59,7 @@ import {
   browserSessions,
   browserWorkers,
   conversations,
+  sources,
 } from "../db/schema.js";
 import { EventsService } from "../events/events.service.js";
 import { QueueService } from "../queue/queue.service.js";
@@ -70,6 +71,9 @@ const READ_ONLY_ACTIONS = new Set<BrowserActionType>([
   "get_page_info",
   "get_accessibility_tree",
   "list_pages",
+  "list_network_endpoints",
+  "extract_table",
+  "fetch_json",
 ]);
 
 const ACTIVE_COMMAND_STATUSES = new Set<BrowserSessionStatus>([
@@ -150,6 +154,21 @@ function toBrowserWorker(row: BrowserWorkerRow): BrowserWorker {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+function safeUrlOrigin(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) {
+    return null;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
 }
 
 function toBrowserSession(
@@ -479,6 +498,68 @@ export class SessionManagerService {
     );
 
     try {
+      let restoredStorageState: Record<string, unknown> | undefined;
+      let resolvedAuthRef: string | null = null;
+      let resolvedSourceLabel: string | null = dto.sourceId ?? null;
+      if (dto.sourceId) {
+        const isUuid =
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            dto.sourceId,
+          );
+        const [sourceRow] = await this.dbService.db
+          .select({
+            encryptedAuthStateRef: sources.encryptedAuthStateRef,
+          })
+          .from(sources)
+          .where(
+            and(
+              eq(sources.userId, userId),
+              isUuid
+                ? eq(sources.id, dto.sourceId)
+                : eq(sources.slug, dto.sourceId.toLowerCase()),
+            ),
+          )
+          .limit(1);
+        resolvedAuthRef = sourceRow?.encryptedAuthStateRef ?? null;
+      } else if (dto.initialUrl) {
+        const targetOrigin = safeUrlOrigin(dto.initialUrl);
+        if (targetOrigin) {
+          const userSources = await this.dbService.db
+            .select({
+              id: sources.id,
+              baseUrl: sources.baseUrl,
+              encryptedAuthStateRef: sources.encryptedAuthStateRef,
+            })
+            .from(sources)
+            .where(eq(sources.userId, userId));
+          const matched = userSources.find(
+            (src) =>
+              src.encryptedAuthStateRef &&
+              safeUrlOrigin(src.baseUrl) === targetOrigin,
+          );
+          if (matched?.encryptedAuthStateRef) {
+            resolvedAuthRef = matched.encryptedAuthStateRef;
+            resolvedSourceLabel = matched.id;
+          }
+        }
+      }
+      if (resolvedAuthRef) {
+        try {
+          const rawJson =
+            await this.artifactsService.getEncryptedStorageState(
+              resolvedAuthRef,
+            );
+          const parsed: unknown = JSON.parse(rawJson);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            restoredStorageState = parsed as Record<string, unknown>;
+          }
+        } catch (restoreErr) {
+          this.logger.warn(
+            `Failed to restore saved auth state for source=${resolvedSourceLabel ?? "unknown"}: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`,
+          );
+        }
+      }
+
       const workerResult = await this.callWorker<
         WorkerCreateSessionResponse | undefined
       >(worker.internalUrl, "/internal/sessions", {
@@ -490,6 +571,9 @@ export class SessionManagerService {
           controlOwner,
           leaseVersion: lease.leaseVersion,
           initialUrl: dto.initialUrl,
+          ...(restoredStorageState
+            ? { storageState: restoredStorageState }
+            : {}),
         },
       });
 
@@ -1256,6 +1340,25 @@ export class SessionManagerService {
       sessionId,
       backedUp: true,
     };
+  }
+
+  async exportStorageStateJson(
+    userId: string,
+    sessionId: string,
+  ): Promise<string> {
+    const { session } = await this.findSessionWithLease(userId, sessionId);
+    if (!session.workerId) {
+      throw new ServiceUnavailableException(
+        "Browser session has no assigned worker",
+      );
+    }
+    const worker = await this.requireWorkerById(session.workerId);
+    const workerResponse = await this.callWorker<WorkerStorageStateResponse>(
+      worker.internalUrl,
+      `/internal/sessions/${sessionId}/storage-state`,
+      { method: "GET" },
+    );
+    return JSON.stringify(workerResponse.storageState);
   }
 
   async closeSession(

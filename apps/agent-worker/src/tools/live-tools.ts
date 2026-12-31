@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  AggregateSpecSchema,
   type BrowserActionType,
   type BrowserCommandResult,
   type BrowserSession,
@@ -11,6 +12,8 @@ import {
   SourceAuthTypeSchema,
   SourceDocEntrySchema,
   type SourceManifest,
+  SourceQueryPaginationSchema,
+  type SourceQueryResponse,
   SourceStatusSchema,
   type SourceSummary,
   WidgetSpecSchema,
@@ -196,11 +199,13 @@ export function createLiveWorkerTools(
       timeoutMs: 45_000,
       inputSchema: z.object({
         url: z.string().url().max(2048),
+        sourceId: z.string().min(1).max(64).optional(),
       }),
       execute: async (input, ctx) => {
         if (!ctx.conversationId) {
           throw new Error("conversationId is required to open a browser");
         }
+        const effectiveSourceId = input.sourceId ?? ctx.sourceId ?? undefined;
         const res = await fetch(`${apiInternalUrl}/internal/browser-sessions`, {
           method: "POST",
           headers: headers(true),
@@ -208,6 +213,7 @@ export function createLiveWorkerTools(
             userId: ctx.userId,
             conversationId: ctx.conversationId,
             initialUrl: input.url,
+            ...(effectiveSourceId ? { sourceId: effectiveSourceId } : {}),
             controlOwner: "agent",
           }),
           signal: ctx.signal,
@@ -496,6 +502,165 @@ export function createLiveWorkerTools(
           ...(input.url ? { url: input.url } : {}),
         });
         return sanitizeBrowserCommandResult(res);
+      },
+    }),
+    defineTool({
+      id: "browser.list_network_endpoints",
+      name: "browser.list_network_endpoints",
+      description:
+        "List GET JSON API endpoints passively captured while browsing the current session (includes pathname, queryKeys, topLevelKeys, detectedItemsPath, itemCount, and sampleKeys). Call this during source mapping and save discovered endpoints into workspace.save_source_map so future queries skip the browser.",
+      source: "browser",
+      tier: "read",
+      timeoutMs: 10_000,
+      inputSchema: z.object({
+        ...OptionalSessionSchema,
+        sameOriginOnly: z.boolean().optional().default(true),
+        pathPrefix: z.string().min(1).max(256).optional(),
+      }),
+      execute: async (input, ctx) => {
+        const sessionId = resolveSessionId(input.sessionId, ctx);
+        const res = await execBrowserCmd(
+          sessionId,
+          ctx,
+          "list_network_endpoints",
+          {
+            sameOriginOnly: input.sameOriginOnly,
+            ...(input.pathPrefix ? { pathPrefix: input.pathPrefix } : {}),
+          },
+        );
+        return sanitizeBrowserCommandResult(res);
+      },
+    }),
+    defineTool({
+      id: "browser.extract_table",
+      name: "browser.extract_table",
+      description:
+        "Deterministically extract structured HTML tables (headers, row objects, rowCount, pagination summary, next/prev links) from the current browser page in one call. Prefer this over parsing large accessibility trees for tabular data.",
+      source: "browser",
+      tier: "read",
+      timeoutMs: 15_000,
+      inputSchema: z.object({
+        ...OptionalSessionSchema,
+        selector: z.string().min(1).max(500).optional(),
+        maxRows: z.number().int().positive().max(500).optional().default(200),
+        includeLinks: z.boolean().optional().default(false),
+      }),
+      execute: async (input, ctx) => {
+        const sessionId = resolveSessionId(input.sessionId, ctx);
+        const res = await execBrowserCmd(sessionId, ctx, "extract_table", {
+          ...(input.selector ? { selector: input.selector } : {}),
+          maxRows: input.maxRows,
+          includeLinks: input.includeLinks,
+        });
+        return sanitizeBrowserCommandResult(res);
+      },
+    }),
+    defineTool({
+      id: "browser.fetch_json",
+      name: "browser.fetch_json",
+      description:
+        "Perform a strictly read-only GET JSON request using the active browser session's cookies/context (supports same-origin and captured API origins). Use when a JSON API exists and needs browser-session auth.",
+      source: "browser",
+      tier: "read",
+      timeoutMs: 25_000,
+      inputSchema: z.object({
+        ...OptionalSessionSchema,
+        url: z.string().min(1).max(2048),
+        query: z
+          .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+          .optional(),
+      }),
+      execute: async (input, ctx) => {
+        const sessionId = resolveSessionId(input.sessionId, ctx);
+        const res = await execBrowserCmd(sessionId, ctx, "fetch_json", {
+          url: input.url,
+          ...(input.query ? { query: input.query } : {}),
+        });
+        return sanitizeBrowserCommandResult(res);
+      },
+    }),
+    defineTool({
+      id: "source.save_auth_state",
+      name: "source.save_auth_state",
+      description:
+        "Persist the authenticated browser session's encrypted cookies onto the target source so future runs can query JSON APIs without opening a browser and restore login automatically.",
+      source: "internal",
+      tier: "read",
+      timeoutMs: 15_000,
+      inputSchema: z.object({
+        sourceId: z.string().min(1).max(64).optional(),
+        ...OptionalSessionSchema,
+      }),
+      execute: async (input, ctx) => {
+        const sourceId = input.sourceId ?? ctx.sourceId;
+        if (!sourceId) {
+          throw new Error("sourceId is required to save auth state");
+        }
+        const sessionId = resolveSessionId(input.sessionId, ctx);
+        const res = await fetch(
+          `${apiInternalUrl}/internal/sources/${encodeURIComponent(sourceId)}/save-auth-state`,
+          {
+            method: "POST",
+            headers: headers(true),
+            body: JSON.stringify({
+              userId: ctx.userId,
+              browserSessionId: sessionId,
+            }),
+            signal: ctx.signal,
+          },
+        );
+        if (!res.ok) {
+          throw new Error(
+            `Failed to save source auth state: HTTP ${res.status} ${await readErrorText(res)}`,
+          );
+        }
+        return (await res.json()) as Record<string, unknown>;
+      },
+    }),
+    defineTool({
+      id: "source.query_data",
+      name: "source.query_data",
+      description:
+        "FAST PATH (NO BROWSER): Execute a strictly read-only GET JSON query directly against a source using its saved encrypted session cookies. Supports automatic pagination and server-side filtering, ISO/Jalali date bucketing, and aggregation (count, sum, avg, min, max). Always try this before opening a browser for mapped JSON API endpoints.",
+      source: "internal",
+      tier: "read",
+      timeoutMs: 30_000,
+      inputSchema: z.object({
+        sourceId: z.string().min(1).max(64).optional(),
+        path: z.string().min(1).max(2048),
+        query: z
+          .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+          .optional(),
+        pagination: SourceQueryPaginationSchema.optional(),
+        aggregate: AggregateSpecSchema.optional(),
+      }),
+      execute: async (input, ctx) => {
+        const sourceId = input.sourceId ?? ctx.sourceId;
+        if (!sourceId) {
+          throw new Error("sourceId is required for source.query_data");
+        }
+        const res = await fetch(
+          `${apiInternalUrl}/internal/sources/${encodeURIComponent(sourceId)}/query`,
+          {
+            method: "POST",
+            headers: headers(true),
+            body: JSON.stringify({
+              userId: ctx.userId,
+              path: input.path,
+              ...(input.query ? { query: input.query } : {}),
+              ...(input.pagination ? { pagination: input.pagination } : {}),
+              ...(input.aggregate ? { aggregate: input.aggregate } : {}),
+            }),
+            signal: ctx.signal,
+          },
+        );
+        if (!res.ok) {
+          throw new Error(
+            `source.query_data failed: HTTP ${res.status} ${await readErrorText(res)}`,
+          );
+        }
+        return (await res.json()) as SourceQueryResponse &
+          Record<string, unknown>;
       },
     }),
     defineTool({
