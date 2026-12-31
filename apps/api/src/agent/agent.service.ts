@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import {
   AgentRunRequest,
   AgentRunResponse,
+  AgentThread,
+  AgentThreadSummary,
   AgentToolTrace,
   Locale,
   WidgetSpec,
   WidgetSpecSchema,
 } from "@buildup/shared";
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 
 import {
   FrytoAuditPayload,
@@ -19,6 +21,7 @@ import {
 } from "../sources/packs/fryto/adapter.js";
 import { FRYTO_MANIFEST_VERSION } from "../sources/packs/fryto/manifest.js";
 import { SourcesService } from "../sources/sources.service.js";
+import { InMemoryStore } from "../store/in-memory.store.js";
 
 type IntentTarget = {
   capabilityId:
@@ -217,7 +220,40 @@ function makeDelta(
 export class AgentService {
   private readonly logger = new Logger(AgentService.name);
 
-  constructor(private readonly sourcesService: SourcesService) {}
+  constructor(
+    private readonly sourcesService: SourcesService,
+    private readonly store: InMemoryStore,
+  ) {}
+
+  listThreads(
+    actorUserId: string | null,
+    sourceId?: string,
+  ): AgentThreadSummary[] {
+    return this.store.listThreads(actorUserId, sourceId);
+  }
+
+  getThread(threadId: string, actorUserId: string | null): AgentThread {
+    const thread = this.store.getThread(threadId, actorUserId);
+    if (!thread) {
+      throw new NotFoundException(
+        `Conversation thread '${threadId}' not found`,
+      );
+    }
+    return thread;
+  }
+
+  deleteThread(
+    threadId: string,
+    actorUserId: string | null,
+  ): { deleted: true } {
+    const deleted = this.store.deleteThread(threadId, actorUserId);
+    if (!deleted) {
+      throw new NotFoundException(
+        `Conversation thread '${threadId}' not found`,
+      );
+    }
+    return { deleted: true };
+  }
 
   async run(
     request: AgentRunRequest,
@@ -227,7 +263,24 @@ export class AgentService {
     const locale = request.locale ?? "fa";
 
     if (isMutationPrompt(request.prompt)) {
-      return this.buildReadOnlyRefusal(request.sourceId, threadId, locale);
+      const refusal = this.buildReadOnlyRefusal(
+        request.sourceId,
+        threadId,
+        locale,
+      );
+      const saved = this.store.appendThreadExchange({
+        threadId: refusal.threadId,
+        userId: actorUserId,
+        sourceId: request.sourceId,
+        pageId: request.pageId,
+        prompt: request.prompt,
+        assistantMessage: refusal.message,
+        model: refusal.model,
+        widgets: refusal.widgets,
+        toolTraces: refusal.toolTraces,
+        refused: true,
+      });
+      return { ...refusal, threadId: saved.id };
     }
 
     const intent = routeIntent(request.prompt);
@@ -284,8 +337,21 @@ export class AgentService {
 
     const enriched = await this.maybeEnrichMessage(baseMessage, locale);
 
-    return {
+    const saved = this.store.appendThreadExchange({
       threadId,
+      userId: actorUserId,
+      sourceId: request.sourceId,
+      pageId: request.pageId,
+      prompt: request.prompt,
+      assistantMessage: enriched.message,
+      model: enriched.model,
+      widgets,
+      toolTraces,
+      refused: false,
+    });
+
+    return {
+      threadId: saved.id,
       message: enriched.message,
       model: enriched.model,
       widgets,

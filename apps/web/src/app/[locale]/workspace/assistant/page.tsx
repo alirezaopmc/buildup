@@ -1,0 +1,15 @@
+import { setRequestLocale } from "next-intl/server";
+import { use } from "react";
+
+import { AssistantView } from "@/components/workspace/assistant-view";
+
+export default function AssistantPage({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}) {
+  const { locale } = use(params);
+  setRequestLocale(locale);
+
+  return <AssistantView threadId={null} />;
+}

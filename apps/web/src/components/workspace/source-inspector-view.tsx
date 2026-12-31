@@ -8,8 +8,6 @@ import {
   Badge,
   Button,
   EmptyState,
-  Row,
-  RowList,
   Skeleton,
   Spinner,
   Tabs,
@@ -24,13 +22,53 @@ import {
   HistoryIcon,
   LockIcon,
 } from "@manovaspace/ui/icons";
+import { useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useEffect, useState } from "react";
+import {
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 
+import { usePathname, useRouter } from "@/i18n/navigation";
 import { apiClient, type SourceDocResponse } from "@/lib/api-client";
 import { formatAsOf } from "@/lib/format";
 
 import { useWorkspace } from "./workspace-context";
+
+export type SourceInspectorTab = "health" | "sitemap" | "capabilities" | "docs";
+
+const SOURCE_TABS: readonly SourceInspectorTab[] = [
+  "health",
+  "sitemap",
+  "capabilities",
+  "docs",
+];
+
+export function isSourceInspectorTab(
+  value: string | null | undefined,
+): value is SourceInspectorTab {
+  return SOURCE_TABS.includes(value as SourceInspectorTab);
+}
+
+function SourceInspectorTabSync({
+  onTabChange,
+}: {
+  onTabChange: (tab: SourceInspectorTab) => void;
+}) {
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+
+  useEffect(() => {
+    if (isSourceInspectorTab(tabParam)) {
+      onTabChange(tabParam);
+    }
+  }, [onTabChange, tabParam]);
+
+  return null;
+}
 
 function getStatusTone(status: SourceSummary["status"]): {
   variant: "success" | "warning" | "danger" | "secondary";
@@ -49,12 +87,142 @@ function getStatusTone(status: SourceSummary["status"]): {
   }
 }
 
-export function SourceInspectorView({ sourceId }: { sourceId: string }) {
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null = pattern.exec(text);
+
+  while (match !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**")) {
+      nodes.push(
+        <strong
+          key={`b-${match.index}`}
+          className="font-semibold text-foreground"
+        >
+          {token.slice(2, -2)}
+        </strong>,
+      );
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      nodes.push(
+        <code
+          key={`c-${match.index}`}
+          dir="ltr"
+          className="inline-block rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground"
+        >
+          {token.slice(1, -1)}
+        </code>,
+      );
+    }
+    lastIndex = match.index + token.length;
+    match = pattern.exec(text);
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+  return nodes;
+}
+
+function MarkdownDocBody({
+  content,
+  topic,
+}: {
+  content: string;
+  topic: string | null;
+}) {
+  const lines = content.split("\n");
+  const blocks: ReactNode[] = [];
+  let listItems: string[] = [];
+
+  const flushList = (keyBase: number) => {
+    if (listItems.length === 0) return;
+    blocks.push(
+      <ul
+        key={`${topic}-ul-${keyBase}`}
+        className="flex list-disc flex-col gap-1 ps-5 text-muted-foreground"
+      >
+        {listItems.map((item, idx) => (
+          <li
+            key={`${topic}-li-${keyBase}-${String(idx)}`}
+            className="text-start leading-relaxed"
+          >
+            {renderInlineMarkdown(item)}
+          </li>
+        ))}
+      </ul>,
+    );
+    listItems = [];
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i] ?? "";
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      flushList(i);
+      continue;
+    }
+    const bulletMatch = trimmed.match(/^[-*]\s+(.*)$/);
+    if (bulletMatch?.[1]) {
+      listItems.push(bulletMatch[1]);
+      continue;
+    }
+    flushList(i);
+    if (trimmed.startsWith("### ")) {
+      blocks.push(
+        <h5
+          key={`${topic}-h3-${i}`}
+          className="pt-2 text-start text-xs font-semibold text-foreground sm:text-sm"
+        >
+          {renderInlineMarkdown(trimmed.slice(4))}
+        </h5>,
+      );
+    } else if (trimmed.startsWith("## ") || trimmed.startsWith("# ")) {
+      blocks.push(
+        <h4
+          key={`${topic}-h-${i}`}
+          className="pt-2 text-start text-sm font-semibold text-foreground"
+        >
+          {renderInlineMarkdown(trimmed.replace(/^#+\s+/, ""))}
+        </h4>,
+      );
+    } else {
+      blocks.push(
+        <p
+          key={`${topic}-p-${i}`}
+          className="text-start leading-relaxed text-muted-foreground"
+        >
+          {renderInlineMarkdown(trimmed)}
+        </p>,
+      );
+    }
+  }
+  flushList(lines.length);
+
+  return (
+    <div className="flex flex-col gap-2 pt-1 text-xs sm:text-sm">{blocks}</div>
+  );
+}
+
+export function SourceInspectorView({
+  sourceId,
+  syncTabWithUrl = false,
+}: {
+  sourceId: string;
+  syncTabWithUrl?: boolean;
+}) {
   const locale = useLocale() as Locale;
   const t = useTranslations("sources");
   const tWs = useTranslations("workspace");
+  const router = useRouter();
+  const pathname = usePathname();
   const { refreshSource } = useWorkspace();
 
+  const [activeTab, setActiveTab] = useState<SourceInspectorTab>("health");
   const [source, setSource] = useState<SourceSummary | null>(null);
   const [manifest, setManifest] = useState<SourceManifest | null>(null);
   const [loading, setLoading] = useState(true);
@@ -162,8 +330,22 @@ export function SourceInspectorView({ sourceId }: { sourceId: string }) {
           ? tWs("sourceStatus.degraded")
           : tWs("sourceStatus.reconnecting");
 
+  function handleTabChange(next: string) {
+    if (!isSourceInspectorTab(next)) return;
+    setActiveTab(next);
+    if (syncTabWithUrl) {
+      router.replace(`${pathname}?tab=${next}`, { scroll: false });
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
+      {syncTabWithUrl ? (
+        <Suspense fallback={null}>
+          <SourceInspectorTabSync onTabChange={setActiveTab} />
+        </Suspense>
+      ) : null}
+
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="truncate text-base font-semibold text-foreground">
@@ -185,8 +367,12 @@ export function SourceInspectorView({ sourceId }: { sourceId: string }) {
         </div>
       </div>
 
-      <Tabs defaultValue="health" className="w-full">
-        <TabsList className="grid w-full grid-cols-4">
+      <Tabs
+        value={activeTab}
+        onValueChange={handleTabChange}
+        className="w-full"
+      >
+        <TabsList className="w-full justify-start overflow-x-auto overflow-y-hidden">
           <TabsTrigger value="health">{t("tabs.health")}</TabsTrigger>
           <TabsTrigger value="sitemap">{t("tabs.sitemap")}</TabsTrigger>
           <TabsTrigger value="capabilities">
@@ -206,8 +392,8 @@ export function SourceInspectorView({ sourceId }: { sourceId: string }) {
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 text-sm">
-              <div className="flex flex-col gap-1 rounded-xl border border-border/60 bg-muted/30 p-3">
+            <div className="grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2">
+              <div className="flex flex-col gap-1 rounded-xl border border-border/60 bg-muted/30 p-3 text-start">
                 <span className="text-[11px] text-muted-foreground">
                   {t("statusLabel")}
                 </span>
@@ -219,7 +405,7 @@ export function SourceInspectorView({ sourceId }: { sourceId: string }) {
                   <span>{statusLabel}</span>
                 </span>
               </div>
-              <div className="flex flex-col gap-1 rounded-xl border border-border/60 bg-muted/30 p-3">
+              <div className="flex flex-col gap-1 rounded-xl border border-border/60 bg-muted/30 p-3 text-start">
                 <span className="text-[11px] text-muted-foreground">
                   {t("versionLabel")}
                 </span>
@@ -227,7 +413,7 @@ export function SourceInspectorView({ sourceId }: { sourceId: string }) {
                   v{source.manifestVersion}
                 </span>
               </div>
-              <div className="col-span-2 flex flex-col gap-1 rounded-xl border border-border/60 bg-muted/30 p-3">
+              <div className="flex flex-col gap-1 rounded-xl border border-border/60 bg-muted/30 p-3 text-start">
                 <span className="text-[11px] text-muted-foreground">
                   {t("lastChecked")}
                 </span>
@@ -237,7 +423,7 @@ export function SourceInspectorView({ sourceId }: { sourceId: string }) {
                     : "-"}
                 </span>
               </div>
-              <div className="col-span-2 flex flex-col gap-1 rounded-xl border border-border/60 bg-muted/30 p-3">
+              <div className="flex flex-col gap-1 rounded-xl border border-border/60 bg-muted/30 p-3 text-start">
                 <span className="text-[11px] text-muted-foreground">
                   {t("endpointLabel")}
                 </span>
@@ -276,34 +462,32 @@ export function SourceInspectorView({ sourceId }: { sourceId: string }) {
             />
           ) : (
             <section className="flex flex-col gap-2 rounded-2xl border border-border/70 bg-card p-4 text-card-foreground shadow-xs">
-              <h3 className="text-sm font-semibold text-foreground">
+              <h3 className="text-start text-sm font-semibold text-foreground">
                 {t("sitemapTitle")}
               </h3>
-              <RowList variant="flush" bleed={false}>
+              <ul className="flex flex-col divide-y divide-border/60">
                 {manifest.routes.map((route) => (
-                  <Row
+                  <li
                     key={route.routeId}
-                    gutter="sm"
-                    trailing={
-                      <span
-                        dir="ltr"
-                        className="font-mono text-[11px] text-muted-foreground"
-                      >
-                        {route.pathPattern}
-                      </span>
-                    }
+                    className="flex flex-col gap-1.5 py-3 text-start first:pt-1 last:pb-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
                   >
-                    <div className="flex min-w-0 flex-col gap-0.5 py-1">
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-start">
                       <span className="text-sm font-medium text-foreground">
                         {route.label[locale]}
                       </span>
-                      <span className="text-xs text-muted-foreground">
+                      <span className="text-xs leading-relaxed text-muted-foreground">
                         {route.description}
                       </span>
                     </div>
-                  </Row>
+                    <span
+                      dir="ltr"
+                      className="shrink-0 self-start rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:self-center"
+                    >
+                      {route.pathPattern}
+                    </span>
+                  </li>
                 ))}
-              </RowList>
+              </ul>
             </section>
           )}
         </TabsContent>
@@ -322,10 +506,10 @@ export function SourceInspectorView({ sourceId }: { sourceId: string }) {
               {manifest.capabilities.map((cap) => (
                 <div
                   key={cap.capabilityId}
-                  className="flex flex-col gap-1.5 rounded-xl border border-border/60 bg-muted/25 p-3"
+                  className="flex flex-col gap-1.5 rounded-xl border border-border/60 bg-muted/25 p-3 text-start"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-foreground">
+                    <span className="text-start text-sm font-medium text-foreground">
                       {cap.title[locale]}
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -335,12 +519,12 @@ export function SourceInspectorView({ sourceId }: { sourceId: string }) {
                       <Badge variant="success">{t("readOnlyBadge")}</Badge>
                     </div>
                   </div>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
+                  <p className="text-start text-xs leading-relaxed text-muted-foreground">
                     {cap.description}
                   </p>
                   <span
                     dir="ltr"
-                    className="text-start font-mono text-[11px] text-muted-foreground"
+                    className="self-start text-start font-mono text-[11px] text-muted-foreground"
                   >
                     {cap.capabilityId}
                   </span>
@@ -399,27 +583,10 @@ export function SourceInspectorView({ sourceId }: { sourceId: string }) {
                     <Skeleton className="h-4 w-3/5" />
                   </div>
                 ) : docContent ? (
-                  <div className="flex flex-col gap-1.5 pt-1 text-xs leading-relaxed sm:text-sm">
-                    {docContent.content
-                      .split("\n")
-                      .filter((line) => line.trim().length > 0)
-                      .map((line, idx) => ({
-                        key: `${activeDocTopic}-${line.slice(0, 32)}-${String(idx).padStart(2, "0")}`,
-                        line,
-                      }))
-                      .map(({ key, line }) => (
-                        <p
-                          key={key}
-                          className={
-                            line.startsWith("#")
-                              ? "pt-1.5 text-sm font-semibold text-foreground"
-                              : "text-muted-foreground"
-                          }
-                        >
-                          {line.replace(/^#+\s*/, "")}
-                        </p>
-                      ))}
-                  </div>
+                  <MarkdownDocBody
+                    content={docContent.content}
+                    topic={activeDocTopic}
+                  />
                 ) : (
                   <p className="text-xs text-muted-foreground">
                     {t("emptyDescription")}

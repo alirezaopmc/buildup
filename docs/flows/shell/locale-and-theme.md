@@ -17,14 +17,14 @@ As a user, I want to switch between Persian (RTL) and English (LTR) and toggle l
 
 ## Entry points
 
-- `LocaleSwitcher` button in the header.
-- `ThemeSwitcher` toggle button in the header.
+- Hamburger menu drawer (`SiteShell` on public routes; `WorkspaceShell` on `< lg` mobile and tablet viewports).
+- Desktop `NavRail` footer (`WorkspaceShell` on `lg+` viewports).
 
 ## Steps
 
-1. User clicks `English` on `/` (`fa`). The router navigates to `/en` preserving the current path, switching `html[lang="en"]`, `html[dir="ltr"]`, and translated copy.
-2. User clicks `فارسی` on `/en`. The router navigates back to `/` preserving the current path, switching `html[lang="fa"]` and `html[dir="rtl"]`.
-3. User clicks the theme toggle button. `ThemeProvider` toggles `.dark` on `<html>`, persists preference in `localStorage` (`orbit-theme`), and `ThemeColorSync` updates `<meta name="theme-color">`.
+1. User opens the hamburger menu (`Bars3Icon`) from the header (or looks at the desktop `NavRail` footer inside `/workspace`).
+2. User selects `English` or `فارسی` in the Language `SegmentedControl`. The router navigates preserving the current path and query string, switching `html[lang]`, `html[dir]`, and translated copy.
+3. User selects `System`, `Light`, or `Dark` in the Appearance `SegmentedControl`. `ThemeProvider` updates `.dark` on `<html>`, persists preference in `localStorage` (`orbit-theme`), and `ThemeColorSync` updates `<meta name="theme-color">`.
 
 ## States
 
@@ -44,7 +44,7 @@ As a user, I want to switch between Persian (RTL) and English (LTR) and toggle l
 
 ## Screens
 
-- Header controls using `@manovaspace/ui` `Button` (`LocaleSwitcher`) and `ThemeSwitcher` (`variant="toggle"`).
+- Hamburger menu drawer (`Sheet` with `side="start"`) and desktop `NavRail` footer containing `MenuPreferences` composed from `@manovaspace/ui` `SegmentedControl`.
 
 ## Open questions
 
