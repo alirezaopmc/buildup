@@ -1,5 +1,5 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
-import { and, eq, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 
 import {
   type ReconcileWorkersResponse,
@@ -14,7 +14,14 @@ import {
   browserControlLeases,
   browserSessions,
   conversations,
+  toolExecutions,
 } from "../db/schema.js";
+import { EventsService } from "../events/events.service.js";
+
+const ABANDONED_RUN_ERROR = {
+  code: "lease_expired",
+  message: "Run lease expired and was swept by maintenance",
+};
 
 export interface MaintenanceSweepResult {
   workers: ReconcileWorkersResponse;
@@ -32,6 +39,7 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
     private readonly dbService: DbService,
     private readonly configService: AppConfigService,
     private readonly sessionManagerService: SessionManagerService,
+    private readonly eventsService: EventsService,
   ) {}
 
   onModuleInit(): void {
@@ -124,26 +132,76 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
         const rows = await tx
           .update(agentRuns)
           .set({
-            status: "failed",
+            status: sql<string>`CASE WHEN ${agentRuns.cancelRequestedAt} IS NOT NULL THEN 'cancelled' ELSE 'failed' END`,
             completedAt: now,
-            error: {
-              code: "lease_expired",
-              message: "Run lease expired and was swept by maintenance",
-            },
+            leaseOwner: null,
+            leaseExpiresAt: null,
+            error: sql<Record<
+              string,
+              unknown
+            > | null>`CASE WHEN ${agentRuns.cancelRequestedAt} IS NOT NULL THEN ${agentRuns.error} ELSE ${JSON.stringify(ABANDONED_RUN_ERROR)}::jsonb END`,
             updatedAt: now,
           })
           .where(
             and(
               inArray(agentRuns.status, ["running", "resuming"]),
-              sql`${agentRuns.leaseExpiresAt} < NOW() - INTERVAL '5 minutes'`,
+              or(
+                sql`${agentRuns.leaseExpiresAt} < NOW() - INTERVAL '1 minute'`,
+                and(
+                  isNull(agentRuns.leaseExpiresAt),
+                  sql`${agentRuns.updatedAt} < NOW() - INTERVAL '1 minute'`,
+                ),
+              ),
             ),
           )
           .returning({
             id: agentRuns.id,
             conversationId: agentRuns.conversationId,
+            status: agentRuns.status,
           });
 
+        const swept: Array<{
+          id: string;
+          conversationId: string;
+          status: string;
+          cancelledInterrupts: Array<{ id: string; type: string }>;
+        }> = [];
+
         for (const run of rows) {
+          const isCancelled = run.status === "cancelled";
+          await tx
+            .update(toolExecutions)
+            .set({
+              status: isCancelled ? "cancelled" : "failed",
+              error: isCancelled
+                ? { code: "cancelled", message: "Run cancelled" }
+                : ABANDONED_RUN_ERROR,
+              completedAt: now,
+            })
+            .where(
+              and(
+                eq(toolExecutions.runId, run.id),
+                inArray(toolExecutions.status, ["pending", "running"]),
+              ),
+            );
+
+          const cancelledInterrupts = await tx
+            .update(agentInterrupts)
+            .set({
+              status: "cancelled",
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(agentInterrupts.runId, run.id),
+                eq(agentInterrupts.status, "pending"),
+              ),
+            )
+            .returning({
+              id: agentInterrupts.id,
+              type: agentInterrupts.type,
+            });
+
           await tx
             .update(conversations)
             .set({
@@ -156,10 +214,58 @@ export class MaintenanceService implements OnModuleInit, OnModuleDestroy {
                 eq(conversations.activeRunId, run.id),
               ),
             );
+
+          swept.push({
+            id: run.id,
+            conversationId: run.conversationId,
+            status: run.status,
+            cancelledInterrupts,
+          });
         }
 
-        return rows;
+        return swept;
       });
+
+      for (const run of abandonedRuns) {
+        try {
+          for (const interrupt of run.cancelledInterrupts) {
+            await this.eventsService.appendEvent({
+              conversationId: run.conversationId,
+              runId: run.id,
+              eventType: "interrupt.cancelled",
+              payload: {
+                interruptId: interrupt.id,
+                type: interrupt.type,
+              },
+            });
+          }
+
+          if (run.status === "cancelled") {
+            await this.eventsService.appendEvent({
+              conversationId: run.conversationId,
+              runId: run.id,
+              eventType: "run.failed",
+              payload: { reason: "cancelled", message: "Run cancelled" },
+            });
+          } else {
+            await this.eventsService.appendEvent({
+              conversationId: run.conversationId,
+              runId: run.id,
+              eventType: "run.failed",
+              payload: {
+                reason: "error",
+                code: ABANDONED_RUN_ERROR.code,
+                message: ABANDONED_RUN_ERROR.message,
+              },
+            });
+          }
+        } catch (err) {
+          logStructured("warn", "maintenance.sweep.emit_failed", {
+            runId: run.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
 
       const result: MaintenanceSweepResult = {
         workers,

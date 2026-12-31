@@ -28,6 +28,7 @@ import {
   sanitizeConversationTitle,
 } from "../src/llm/model-provider.js";
 import { WorkerToolRegistry } from "../src/tools/registry.js";
+import { AgentWorkerService } from "../src/worker/agent-worker.service.js";
 
 const DATABASE_URL =
   process.env.DATABASE_URL ??
@@ -725,6 +726,195 @@ describe("Phase 1 agent-worker primitives", () => {
       expect(secondCancel.transitioned).toBe(false);
     } finally {
       await fixture.cleanup();
+    }
+  });
+
+  it("finalizes abandoned running runs without touching actively leased runs", async () => {
+    const activeFixture = await createTestUserAndRun();
+    const expiredFixture = await createTestUserAndRun();
+    const cancelledFixture = await createTestUserAndRun();
+    const resumeFixture = await createTestUserAndRun();
+    const workerService = new AgentWorkerService({
+      databaseUrl: DATABASE_URL,
+      redisUrl: REDIS_URL,
+      agentRunsQueueName: `agent-runs-test-${randomUUID().slice(0, 8)}`,
+      openaiModel: "mock-model",
+      llmMode: "mock",
+      workerId: "recovery-test-worker",
+      leaseTtlMs: 30_000,
+      concurrency: 1,
+      maxToolIterations: 5,
+      allowPrivateLlmEndpoints: false,
+      nodeEnv: "test",
+    });
+
+    try {
+      // 1. Actively leased running run must NOT be finalized
+      await pool.query(
+        `UPDATE agent_runs
+         SET status = 'running', lease_owner = 'live-worker', lease_expires_at = NOW() + INTERVAL '30 seconds'
+         WHERE id = $1`,
+        [activeFixture.runId],
+      );
+      const activeResult = await repo.failOrCancelAbandonedRun(
+        activeFixture.runId,
+        { code: "worker_interrupted", message: "Worker stopped" },
+      );
+      expect(activeResult.transitioned).toBe(false);
+
+      // 2. Expired running run handled via AgentWorkerService.handleJob
+      await pool.query(
+        `UPDATE conversations SET active_run_id = $1 WHERE id = $2`,
+        [expiredFixture.runId, expiredFixture.conversationId],
+      );
+      await pool.query(
+        `UPDATE agent_runs
+         SET status = 'running', lease_owner = 'dead-worker', lease_expires_at = NOW() - INTERVAL '5 seconds'
+         WHERE id = $1`,
+        [expiredFixture.runId],
+      );
+      await pool.query(
+        `INSERT INTO tool_executions (run_id, tool_name, tool_source, idempotency_key, status, started_at)
+         VALUES ($1, 'browser.click', 'browser', $2, 'running', NOW())`,
+        [expiredFixture.runId, `idem-${randomUUID()}`],
+      );
+      await pool.query(
+        `INSERT INTO agent_interrupts (run_id, conversation_id, user_id, idempotency_key, type, status, title, input_schema, expires_at)
+         VALUES ($1, $2, $3, $4, 'approval', 'pending', 'Confirm', '{"fields":[]}'::jsonb, NOW() + INTERVAL '60 seconds')`,
+        [
+          expiredFixture.runId,
+          expiredFixture.conversationId,
+          expiredFixture.userId,
+          `int-${randomUUID()}`,
+        ],
+      );
+
+      await workerService.handleJob({
+        kind: "start",
+        runId: expiredFixture.runId,
+        conversationId: expiredFixture.conversationId,
+        userId: expiredFixture.userId,
+        graphThreadId: `conv:${expiredFixture.conversationId}`,
+      });
+
+      const expRun = await pool.query<{
+        status: string;
+        lease_owner: string | null;
+        lease_expires_at: Date | null;
+        error: { code?: string } | null;
+      }>(
+        "SELECT status, lease_owner, lease_expires_at, error FROM agent_runs WHERE id = $1",
+        [expiredFixture.runId],
+      );
+      expect(expRun.rows[0]?.status).toBe("failed");
+      expect(expRun.rows[0]?.lease_owner).toBeNull();
+      expect(expRun.rows[0]?.lease_expires_at).toBeNull();
+      expect(expRun.rows[0]?.error?.code).toBe("worker_interrupted");
+
+      const expConv = await pool.query<{ active_run_id: string | null }>(
+        "SELECT active_run_id FROM conversations WHERE id = $1",
+        [expiredFixture.conversationId],
+      );
+      expect(expConv.rows[0]?.active_run_id).toBeNull();
+
+      const expTool = await pool.query<{ status: string }>(
+        "SELECT status FROM tool_executions WHERE run_id = $1",
+        [expiredFixture.runId],
+      );
+      expect(expTool.rows[0]?.status).toBe("failed");
+
+      const expInt = await pool.query<{ status: string }>(
+        "SELECT status FROM agent_interrupts WHERE run_id = $1",
+        [expiredFixture.runId],
+      );
+      expect(expInt.rows[0]?.status).toBe("cancelled");
+
+      const expEvents = await pool.query<{
+        event_type: string;
+        payload: { code?: string; reason?: string };
+      }>(
+        "SELECT event_type, payload FROM agent_events WHERE run_id = $1 ORDER BY sequence ASC",
+        [expiredFixture.runId],
+      );
+      expect(expEvents.rows.map((e) => e.event_type)).toEqual([
+        "interrupt.cancelled",
+        "run.failed",
+      ]);
+      expect(expEvents.rows[1]?.payload.code).toBe("worker_interrupted");
+
+      // 3. Expired running run with cancel_requested_at becomes cancelled
+      await pool.query(
+        `UPDATE agent_runs
+         SET status = 'running',
+             lease_owner = 'dead-worker',
+             lease_expires_at = NOW() - INTERVAL '5 seconds',
+             cancel_requested_at = NOW()
+         WHERE id = $1`,
+        [cancelledFixture.runId],
+      );
+      await pool.query(
+        `INSERT INTO tool_executions (run_id, tool_name, tool_source, idempotency_key, status, started_at)
+         VALUES ($1, 'browser.navigate', 'browser', $2, 'running', NOW())`,
+        [cancelledFixture.runId, `idem-${randomUUID()}`],
+      );
+
+      const cancelResult = await repo.failOrCancelAbandonedRun(
+        cancelledFixture.runId,
+        { code: "worker_interrupted", message: "Worker stopped" },
+      );
+      expect(cancelResult.transitioned).toBe(true);
+      expect(cancelResult.status).toBe("cancelled");
+
+      const cancelledTool = await pool.query<{ status: string }>(
+        "SELECT status FROM tool_executions WHERE run_id = $1",
+        [cancelledFixture.runId],
+      );
+      expect(cancelledTool.rows[0]?.status).toBe("cancelled");
+
+      // 4. Stalled resume job whose interrupt was already marked completed still finalizes abandoned run
+      await pool.query(
+        `UPDATE conversations SET active_run_id = $1 WHERE id = $2`,
+        [resumeFixture.runId, resumeFixture.conversationId],
+      );
+      await pool.query(
+        `UPDATE agent_runs
+         SET status = 'running', lease_owner = 'dead-worker', lease_expires_at = NOW() - INTERVAL '5 seconds'
+         WHERE id = $1`,
+        [resumeFixture.runId],
+      );
+      const completedIntId = randomUUID();
+      await pool.query(
+        `INSERT INTO agent_interrupts (id, run_id, conversation_id, user_id, idempotency_key, type, status, title, input_schema, expires_at)
+         VALUES ($1, $2, $3, $4, $5, 'credential', 'completed', 'Login', '{"fields":[]}'::jsonb, NOW() + INTERVAL '60 seconds')`,
+        [
+          completedIntId,
+          resumeFixture.runId,
+          resumeFixture.conversationId,
+          resumeFixture.userId,
+          `int-${randomUUID()}`,
+        ],
+      );
+
+      await workerService.handleJob({
+        kind: "resume",
+        runId: resumeFixture.runId,
+        conversationId: resumeFixture.conversationId,
+        userId: resumeFixture.userId,
+        graphThreadId: `conv:${resumeFixture.conversationId}`,
+        interruptId: completedIntId,
+      });
+
+      const resRun = await pool.query<{ status: string }>(
+        "SELECT status FROM agent_runs WHERE id = $1",
+        [resumeFixture.runId],
+      );
+      expect(resRun.rows[0]?.status).toBe("failed");
+    } finally {
+      await workerService.stop();
+      await activeFixture.cleanup();
+      await expiredFixture.cleanup();
+      await cancelledFixture.cleanup();
+      await resumeFixture.cleanup();
     }
   });
 });

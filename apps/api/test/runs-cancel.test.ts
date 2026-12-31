@@ -178,4 +178,42 @@ describe("RunsService.cancelRun", () => {
       await fixture.cleanup();
     }
   });
+
+  it("immediately cancels expired-lease running runs and closes orphaned tool executions", async () => {
+    const fixture = await createFixture({
+      status: "running",
+      leaseOwner: "dead-worker",
+      leaseExpiresAt: new Date(Date.now() - 10_000),
+    });
+    try {
+      await db.insert(schema.toolExecutions).values({
+        runId: fixture.runId,
+        toolName: "browser.click",
+        toolSource: "browser",
+        idempotencyKey: `idem-${randomUUID()}`,
+        status: "running",
+        startedAt: new Date(),
+      });
+
+      const { service, events } = createService();
+      const res = await service.cancelRun(fixture.userId, fixture.runId);
+      expect(res.status).toBe("cancelled");
+      expect(events.map((e) => e.eventType)).toEqual(["run.failed"]);
+      expect(events[0]?.payload.reason).toBe("cancelled");
+
+      const convRes = await pool.query<{ active_run_id: string | null }>(
+        "SELECT active_run_id FROM conversations WHERE id = $1",
+        [fixture.conversationId],
+      );
+      expect(convRes.rows[0]?.active_run_id).toBeNull();
+
+      const toolRes = await pool.query<{ status: string }>(
+        "SELECT status FROM tool_executions WHERE run_id = $1",
+        [fixture.runId],
+      );
+      expect(toolRes.rows[0]?.status).toBe("cancelled");
+    } finally {
+      await fixture.cleanup();
+    }
+  });
 });
