@@ -162,6 +162,8 @@ beforeAll(async () => {
   const mcpAddr = mcpHttpServer.address() as AddressInfo;
   mcpServerUrl = `http://127.0.0.1:${mcpAddr.port}/mcp`;
 
+  const testQueueName = `agent-runs-test-p6-${randomUUID().slice(0, 8)}`;
+  process.env.AGENT_RUNS_QUEUE_NAME = testQueueName;
   process.env.LLM_MODE = "mock";
   process.env.INTERNAL_WORKER_SECRET = workerSecret;
   process.env.SECRETS_ENCRYPTION_KEY = encryptionKey;
@@ -190,6 +192,7 @@ beforeAll(async () => {
       ...process.env,
       DATABASE_URL: cfg.databaseUrl,
       REDIS_URL: cfg.redisUrl,
+      AGENT_RUNS_QUEUE_NAME: testQueueName,
       LLM_MODE: "mock",
       API_INTERNAL_URL: apiBaseUrl,
       INTERNAL_WORKER_SECRET: workerSecret,

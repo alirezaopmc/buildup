@@ -249,6 +249,7 @@ describe("Phase 1 agent-worker primitives", () => {
     const mockConfig: AgentWorkerConfig = {
       databaseUrl: DATABASE_URL,
       redisUrl: REDIS_URL,
+      agentRunsQueueName: "agent-runs-test-unit",
       openaiModel: "mock",
       llmMode: "mock",
       workerId: "test-worker",

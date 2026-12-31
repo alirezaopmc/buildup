@@ -145,6 +145,8 @@ beforeAll(async () => {
   const mockAddr = mockServer.address() as AddressInfo;
   mockBaseUrl = `http://127.0.0.1:${mockAddr.port}/v1`;
 
+  const testQueueName = `agent-runs-test-p1-llm-${randomUUID().slice(0, 8)}`;
+  process.env.AGENT_RUNS_QUEUE_NAME = testQueueName;
   process.env.LLM_MODE = "openai";
   process.env.SECRETS_ENCRYPTION_KEY = encryptionKey;
   process.env.ALLOW_PRIVATE_LLM_ENDPOINTS = "true";
@@ -173,6 +175,7 @@ beforeAll(async () => {
       ...process.env,
       DATABASE_URL: cfg.databaseUrl,
       REDIS_URL: cfg.redisUrl,
+      AGENT_RUNS_QUEUE_NAME: testQueueName,
       LLM_MODE: "openai",
       SECRETS_ENCRYPTION_KEY: encryptionKey,
       ALLOW_PRIVATE_LLM_ENDPOINTS: "true",
