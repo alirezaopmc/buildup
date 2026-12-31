@@ -325,6 +325,52 @@ export class AgentWorkerService {
     }
   }
 
+  private async finalizeAbandonedRunIfNeeded(runId: string): Promise<boolean> {
+    const error = {
+      code: "worker_interrupted",
+      message:
+        "The previous worker stopped before finishing this run. Please retry.",
+    };
+    const result = await this.repository.failOrCancelAbandonedRun(runId, error);
+    if (!result.transitioned || !result.conversationId) {
+      return false;
+    }
+
+    for (const interrupt of result.cancelledInterrupts) {
+      await this.repository.appendEvent(
+        result.conversationId,
+        runId,
+        "interrupt.cancelled",
+        { interruptId: interrupt.id, type: interrupt.type },
+      );
+    }
+
+    if (result.status === "cancelled") {
+      await this.repository.appendEvent(
+        result.conversationId,
+        runId,
+        "run.failed",
+        { reason: "cancelled", message: "Run cancelled" },
+      );
+    } else {
+      await this.repository.appendEvent(
+        result.conversationId,
+        runId,
+        "run.failed",
+        {
+          reason: "error",
+          code: error.code,
+          message: error.message,
+        },
+      );
+    }
+
+    console.warn(
+      `[agent-worker] finalized abandoned run=${runId} status=${result.status}`,
+    );
+    return true;
+  }
+
   async handleJob(rawPayload: AgentRunJobPayload): Promise<void> {
     const payload = AgentRunJobPayloadSchema.parse(rawPayload);
 
@@ -333,9 +379,14 @@ export class AgentWorkerService {
         payload.interruptId,
       );
       if (interruptStatus !== "resolved") {
-        console.log(
-          `[agent-worker] skipping resume for run=${payload.runId} interrupt=${payload.interruptId} status=${interruptStatus ?? "missing"}`,
+        const finalized = await this.finalizeAbandonedRunIfNeeded(
+          payload.runId,
         );
+        if (!finalized) {
+          console.log(
+            `[agent-worker] skipping resume for run=${payload.runId} interrupt=${payload.interruptId} status=${interruptStatus ?? "missing"}`,
+          );
+        }
         return;
       }
     }
@@ -346,6 +397,12 @@ export class AgentWorkerService {
       this.config.leaseTtlMs,
     );
     if (!leased) {
+      const finalized = await this.finalizeAbandonedRunIfNeeded(payload.runId);
+      if (!finalized) {
+        console.log(
+          `[agent-worker] skipping run=${payload.runId} kind=${payload.kind} (not claimable)`,
+        );
+      }
       return;
     }
 

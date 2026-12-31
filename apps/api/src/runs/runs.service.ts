@@ -136,7 +136,7 @@ export class RunsService {
                   "waiting_for_browser",
                 ]),
                 and(
-                  eq(agentRuns.status, "resuming"),
+                  inArray(agentRuns.status, ["running", "resuming"]),
                   or(
                     isNull(agentRuns.leaseOwner),
                     lt(agentRuns.leaseExpiresAt, now),
@@ -150,6 +150,20 @@ export class RunsService {
         if (!cancelled) {
           return null;
         }
+
+        await tx
+          .update(toolExecutions)
+          .set({
+            status: "cancelled",
+            error: { code: "cancelled", message: "Run cancelled by user" },
+            completedAt: now,
+          })
+          .where(
+            and(
+              eq(toolExecutions.runId, runId),
+              inArray(toolExecutions.status, ["pending", "running"]),
+            ),
+          );
 
         const cancelledInterrupts = await tx
           .update(agentInterrupts)
