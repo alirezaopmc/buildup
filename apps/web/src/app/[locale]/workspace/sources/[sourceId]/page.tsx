@@ -11,5 +11,10 @@ export default function SourceInspectorPage({
   const { locale, sourceId } = use(params);
   setRequestLocale(locale);
 
-  return <SourceInspectorView sourceId={decodeURIComponent(sourceId)} />;
+  return (
+    <SourceInspectorView
+      sourceId={decodeURIComponent(sourceId)}
+      syncTabWithUrl
+    />
+  );
 }

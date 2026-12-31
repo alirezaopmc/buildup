@@ -4,6 +4,8 @@ import type {
   AgentRunRequest,
   AgentRunResponse,
   AgentRunStatus,
+  AgentThread,
+  AgentThreadSummary,
   AuthResponse,
   AuthUser,
   BrowserControlTransferResponse,
@@ -269,6 +271,30 @@ export function runAgent(body: AgentRunRequest): Promise<AgentRunResponse> {
   });
 }
 
+export function listAgentThreads(
+  sourceId?: string,
+): Promise<AgentThreadSummary[]> {
+  const query = sourceId ? `?sourceId=${encodeURIComponent(sourceId)}` : "";
+  return apiFetch<AgentThreadSummary[]>(`/agent/threads${query}`, {
+    method: "GET",
+  });
+}
+
+export function getAgentThread(threadId: string): Promise<AgentThread> {
+  return apiFetch<AgentThread>(
+    `/agent/threads/${encodeURIComponent(threadId)}`,
+    {
+      method: "GET",
+    },
+  );
+}
+
+export function deleteAgentThread(threadId: string): Promise<void> {
+  return apiFetch<void>(`/agent/threads/${encodeURIComponent(threadId)}`, {
+    method: "DELETE",
+  });
+}
+
 export function getLlmSettings(): Promise<UserLlmSettings> {
   return apiFetch<UserLlmSettings>("/llm-settings", {
     method: "GET",
@@ -504,6 +530,9 @@ export const apiClient = {
   updateWidget,
   deleteWidget,
   runAgent,
+  listAgentThreads,
+  getAgentThread,
+  deleteAgentThread,
   getLlmSettings,
   saveLlmSettings,
   deleteLlmSettings,

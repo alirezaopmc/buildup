@@ -8,7 +8,14 @@
   },
   "nav": {
     "home": "Home",
-    "specs": "Specs & Docs"
+    "specs": "Specs & Docs",
+    "openMenu": "Open navigation menu",
+    "menuTitle": "Navigation",
+    "managerPanel": "Manager Panel",
+    "signIn": "Sign in",
+    "workspace": "Workspace",
+    "langFa": "فارسی",
+    "langEn": "English"
   },
   "theme": {
     "label": "Appearance",
@@ -125,6 +132,7 @@
     "errorTitle": "Failed to load pages",
     "defaultPageName": "Manager Dashboard",
     "widgetCount": "{count} widgets",
+    "allPages": "All pages",
     "openPage": "Open page",
     "backToPages": "Back to pages",
     "removeWidget": "Remove from page"
@@ -165,7 +173,21 @@
     "thinking": "Querying data and computing...",
     "newConversation": "New conversation",
     "clear": "Clear",
-    "disclaimer": "All numbers are produced by deterministic server-side tools."
+    "disclaimer": "All numbers are produced by deterministic server-side tools.",
+    "toolsUsed": "{count} {count, plural, one {tool call} other {tool calls}}",
+    "historyTitle": "Conversations",
+    "noThreadsTitle": "No conversations yet",
+    "noThreadsDescription": "Start a new conversation and it will be saved here with its own link.",
+    "messageCount": "{count} messages",
+    "openFullPage": "Open full page",
+    "backToHistory": "Back to conversations",
+    "threadNotFoundTitle": "Conversation not found",
+    "threadNotFound": "This conversation does not exist or may have been deleted.",
+    "deleteThread": "Delete conversation",
+    "deleteThreadTitle": "Delete this conversation?",
+    "deleteThreadDescription": "This removes the saved conversation history. Widgets already pinned to pages stay intact.",
+    "confirmDeleteThread": "Delete",
+    "threadDeletedToast": "Conversation deleted."
   },
   "sources": {
     "title": "Data Sources",
@@ -196,7 +218,8 @@
     "sitemapTitle": "Readable routes and entities",
     "healthTitle": "Source service health",
     "allowedMethods": "Allowed methods",
-    "readOnlyNote": "All requests to this source run in read-only mode."
+    "readOnlyNote": "All requests to this source run in read-only mode.",
+    "openFullPage": "Full page"
   },
   "widgets": {
     "sampleBadge": "Sample",
@@ -265,7 +288,7 @@
     "backHome": "Back to home"
   },
   "footer": {
-    "copy": "Built with Manova conventions"
+    "copy": "Read-only executive analytics"
   },
   "llmSettings": {
     "menuItem": "LLM Settings",

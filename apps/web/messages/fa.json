@@ -8,7 +8,14 @@
   },
   "nav": {
     "home": "خانه",
-    "specs": "مستندات و مشخصات"
+    "specs": "مستندات و مشخصات",
+    "openMenu": "باز کردن منوی ناوبری",
+    "menuTitle": "ناوبری",
+    "managerPanel": "پنل مدیریت",
+    "signIn": "ورود",
+    "workspace": "فضای کار",
+    "langFa": "فارسی",
+    "langEn": "English"
   },
   "theme": {
     "label": "ظاهر",
@@ -125,6 +132,7 @@
     "errorTitle": "بارگذاری صفحات انجام نشد",
     "defaultPageName": "داشبورد مدیر",
     "widgetCount": "{count} ویجت",
+    "allPages": "همه صفحات",
     "openPage": "مشاهده صفحه",
     "backToPages": "بازگشت به صفحات",
     "removeWidget": "برداشتن از صفحه"
@@ -165,7 +173,21 @@
     "thinking": "در حال بررسی داده و محاسبه...",
     "newConversation": "گفت‌وگوی جدید",
     "clear": "پاک‌سازی",
-    "disclaimer": "تمام اعداد از ابزارهای محاسباتی سرور استخراج می‌شوند."
+    "disclaimer": "تمام اعداد از ابزارهای محاسباتی سرور استخراج می‌شوند.",
+    "toolsUsed": "{count} ابزار محاسباتی",
+    "historyTitle": "گفت‌وگوها",
+    "noThreadsTitle": "هنوز گفت‌وگویی ثبت نشده",
+    "noThreadsDescription": "یک گفت‌وگوی جدید شروع کنید تا با نشانی اختصاصی خود در اینجا ذخیره شود.",
+    "messageCount": "{count} پیام",
+    "openFullPage": "نمایش در صفحه کامل",
+    "backToHistory": "بازگشت به گفت‌وگوها",
+    "threadNotFoundTitle": "گفت‌وگو پیدا نشد",
+    "threadNotFound": "این گفت‌وگو وجود ندارد یا حذف شده است.",
+    "deleteThread": "حذف گفت‌وگو",
+    "deleteThreadTitle": "حذف این گفت‌وگو؟",
+    "deleteThreadDescription": "تاریخچه این گفت‌وگو پاک می‌شود، اما ویجت‌های پین‌شده روی صفحات باقی می‌مانند.",
+    "confirmDeleteThread": "حذف",
+    "threadDeletedToast": "گفت‌وگو حذف شد."
   },
   "sources": {
     "title": "منابع داده",
@@ -196,7 +218,8 @@
     "sitemapTitle": "ساختار و مسیرهای قابل‌خواندن",
     "healthTitle": "سلامت سرویس مرجع",
     "allowedMethods": "روش‌های مجاز",
-    "readOnlyNote": "تمامی درخواست‌ها به این منبع در حالت فقط‌خواندنی ارسال می‌شوند."
+    "readOnlyNote": "تمامی درخواست‌ها به این منبع در حالت فقط‌خواندنی ارسال می‌شوند.",
+    "openFullPage": "صفحه کامل"
   },
   "widgets": {
     "sampleBadge": "نمونه",
@@ -265,7 +288,7 @@
     "backHome": "بازگشت به خانه"
   },
   "footer": {
-    "copy": "ساخته‌شده با استانداردهای مانوا"
+    "copy": "تحلیل هوشمند و فقط‌خواندنی کسب‌وکار"
   },
   "llmSettings": {
     "menuItem": "تنظیمات مدل زبانی (LLM)",

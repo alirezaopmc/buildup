@@ -3,7 +3,7 @@ id: UF-F-buildup.assistant.001
 module: assistant
 personas: [business-manager]
 devices: [phone, desktop]
-routes: ["/workspace/assistant", "/en/workspace/assistant"]
+routes: ["/workspace/agent", "/en/workspace/agent"]
 permissions: []
 entitlement: none
 status: approved
@@ -17,9 +17,8 @@ As a business manager, I want to hold durable, streaming conversations with the 
 
 ## Entry points
 
-- Desktop sidebar navigation → **Agentic Assistant** / **دستیار هوشمند** (`/workspace/assistant`).
-- Mobile bottom tab bar → **Assistant** / **دستیار** (`/workspace/assistant`).
-- Mobile pages switcher sheet → **Agentic Assistant** / **دستیار هوشمند** (`/workspace/assistant`).
+- Desktop sidebar navigation → **Agentic Assistant** / **دستیار هوشمند** (`/workspace/agent`).
+- Mobile pages switcher sheet → **Agentic Assistant** / **دستیار هوشمند** (`/workspace/agent`).
 
 ## Steps
 
@@ -66,7 +65,7 @@ As a business manager, I want to hold durable, streaming conversations with the 
 
 ## Screens
 
-- Target: Dedicated route `/workspace/assistant` (`apps/web/src/app/[locale]/workspace/assistant/page.tsx`) rendering `AgenticChatView`, `InterruptCard`, and `LiveBrowserViewer` composed from `@manovaspace/ui` primitives and icons. Approved per task spec (2026-12-31).
+- Target: Dedicated route `/workspace/agent` (`apps/web/src/app/[locale]/workspace/agent/page.tsx`) rendering `AgenticChatView`, `InterruptCard`, and `LiveBrowserViewer` composed from `@manovaspace/ui` primitives and icons. Approved per task spec (2026-12-31).
 
 ## Open questions
 

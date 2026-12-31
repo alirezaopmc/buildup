@@ -1,14 +1,16 @@
 "use client";
 
 import type {
+  AgentThreadSummary,
   AuthUser,
   DashboardPage,
+  Locale,
   SourceManifest,
   SourceSummary,
   WidgetSpec,
 } from "@buildup/shared";
 import { toast } from "@manovaspace/ui";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import {
   createContext,
   type ReactNode,
@@ -21,6 +23,7 @@ import {
 
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { ApiError, apiClient } from "@/lib/api-client";
+import { localizeDashboardPage } from "@/lib/localize-widget";
 
 export interface WorkspaceContextValue {
   user: AuthUser | null;
@@ -28,21 +31,25 @@ export interface WorkspaceContextValue {
   activeSource: SourceSummary | null;
   activeManifest: SourceManifest | null;
   pages: DashboardPage[];
+  threads: AgentThreadSummary[];
+  threadsLoading: boolean;
+  activeThreadId: string | null;
   loading: boolean;
   error: string | null;
   copilotOpen: boolean;
   copilotSeedPrompt: string | null;
-  pagesSheetOpen: boolean;
   createPageOpen: boolean;
   inspectorOpen: boolean;
   activePage: DashboardPage | null;
+  setActiveThreadId: (threadId: string | null) => void;
   setCopilotOpen: (open: boolean) => void;
   openCopilotWithPrompt: (prompt?: string) => void;
   clearCopilotSeedPrompt: () => void;
-  setPagesSheetOpen: (open: boolean) => void;
   setCreatePageOpen: (open: boolean) => void;
   setInspectorOpen: (open: boolean) => void;
   refreshWorkspace: () => Promise<void>;
+  refreshThreads: () => Promise<void>;
+  deleteThread: (threadId: string) => Promise<boolean>;
   refreshSource: (sourceId: string) => Promise<SourceSummary | null>;
   createCustomPage: (title: string) => Promise<DashboardPage | null>;
   removeCustomPage: (pageId: string) => Promise<boolean>;
@@ -72,6 +79,7 @@ function buildPageSlug(title: string): string {
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const locale = useLocale() as Locale;
   const router = useRouter();
   const pathname = usePathname();
   const tPages = useTranslations("pages");
@@ -84,6 +92,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     null,
   );
   const [pages, setPages] = useState<DashboardPage[]>([]);
+  const [threads, setThreads] = useState<AgentThreadSummary[]>([]);
+  const [threadsLoading, setThreadsLoading] = useState(false);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -91,7 +102,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [copilotSeedPrompt, setCopilotSeedPrompt] = useState<string | null>(
     null,
   );
-  const [pagesSheetOpen, setPagesSheetOpen] = useState(false);
   const [createPageOpen, setCreatePageOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
 
@@ -111,13 +121,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const me = await apiClient.getMe();
       setUser(me);
 
-      const [sourceList, pageList] = await Promise.all([
+      const [sourceList, pageList, threadList] = await Promise.all([
         apiClient.listSources(),
         apiClient.listPages(),
+        apiClient.listAgentThreads().catch(() => [] as AgentThreadSummary[]),
       ]);
 
       setSources(sourceList);
       setPages(pageList);
+      setThreads(threadList);
 
       const primarySource = sourceList[0] ?? null;
       if (primarySource) {
@@ -130,13 +142,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       } else {
         setActiveManifest(null);
       }
+      setLoading(false);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
+        setUser(null);
         router.replace("/login");
         return;
       }
       setError(err instanceof Error ? err.message : tCommon("error"));
-    } finally {
       setLoading(false);
     }
   }, [router, tCommon]);
@@ -145,24 +158,77 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     void refreshWorkspace();
   }, [refreshWorkspace]);
 
+  const localizedPages = useMemo(
+    () => pages.map((page) => localizeDashboardPage(page, locale)),
+    [locale, pages],
+  );
+
   const activeSource = useMemo(() => sources[0] ?? null, [sources]);
 
   const activePage = useMemo(() => {
-    if (pages.length === 0) return null;
+    if (localizedPages.length === 0) return null;
     const match = pathname.match(/^\/workspace\/pages\/([^/]+)/);
     if (match?.[1]) {
       const slug = decodeURIComponent(match[1]);
-      return pages.find((page) => page.slug === slug) ?? null;
+      return localizedPages.find((page) => page.slug === slug) ?? null;
     }
-    return pages.find((page) => page.isDefault) ?? pages[0] ?? null;
-  }, [pages, pathname]);
+    return (
+      localizedPages.find((page) => page.isDefault) ?? localizedPages[0] ?? null
+    );
+  }, [localizedPages, pathname]);
 
-  const openCopilotWithPrompt = useCallback((prompt?: string) => {
-    if (prompt) {
-      setCopilotSeedPrompt(prompt);
+  const refreshThreads = useCallback(async () => {
+    setThreadsLoading(true);
+    try {
+      const list = await apiClient.listAgentThreads();
+      setThreads(list);
+    } catch {
+      // Keep existing thread list on transient errors.
+    } finally {
+      setThreadsLoading(false);
     }
-    setCopilotOpen(true);
   }, []);
+
+  const deleteThread = useCallback(
+    async (threadId: string): Promise<boolean> => {
+      try {
+        await apiClient.deleteAgentThread(threadId);
+        setThreads((prev) => prev.filter((item) => item.id !== threadId));
+        setActiveThreadId((prev) => (prev === threadId ? null : prev));
+        toast({ title: tCopilot("threadDeletedToast") });
+        return true;
+      } catch (err) {
+        toast({
+          variant: "destructive",
+          title: err instanceof Error ? err.message : tCommon("error"),
+        });
+        return false;
+      }
+    },
+    [tCommon, tCopilot],
+  );
+
+  const openCopilotWithPrompt = useCallback(
+    (prompt?: string) => {
+      if (prompt) {
+        setCopilotSeedPrompt(prompt);
+      }
+      const isDesktopViewport =
+        typeof window !== "undefined" &&
+        window.matchMedia("(min-width: 1024px)").matches;
+      const onAssistantRoute = pathname.startsWith("/workspace/assistant");
+
+      if (onAssistantRoute) {
+        return;
+      }
+      if (isDesktopViewport) {
+        setCopilotOpen(true);
+      } else {
+        router.push("/workspace/assistant");
+      }
+    },
+    [pathname, router],
+  );
 
   const clearCopilotSeedPrompt = useCallback(() => {
     setCopilotSeedPrompt(null);
@@ -297,22 +363,26 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       sources,
       activeSource,
       activeManifest,
-      pages,
+      pages: localizedPages,
+      threads,
+      threadsLoading,
+      activeThreadId,
       loading,
       error,
       copilotOpen,
       copilotSeedPrompt,
-      pagesSheetOpen,
       createPageOpen,
       inspectorOpen,
       activePage,
+      setActiveThreadId,
       setCopilotOpen,
       openCopilotWithPrompt,
       clearCopilotSeedPrompt,
-      setPagesSheetOpen,
       setCreatePageOpen,
       setInspectorOpen,
       refreshWorkspace,
+      refreshThreads,
+      deleteThread,
       refreshSource,
       createCustomPage,
       removeCustomPage,
@@ -325,18 +395,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       sources,
       activeSource,
       activeManifest,
-      pages,
+      localizedPages,
+      threads,
+      threadsLoading,
+      activeThreadId,
       loading,
       error,
       copilotOpen,
       copilotSeedPrompt,
-      pagesSheetOpen,
       createPageOpen,
       inspectorOpen,
       activePage,
       openCopilotWithPrompt,
       clearCopilotSeedPrompt,
       refreshWorkspace,
+      refreshThreads,
+      deleteThread,
       refreshSource,
       createCustomPage,
       removeCustomPage,

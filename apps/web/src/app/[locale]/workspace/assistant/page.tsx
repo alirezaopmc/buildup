@@ -1,7 +1,7 @@
 import { setRequestLocale } from "next-intl/server";
 import { use } from "react";
 
-import { AgenticChatView } from "@/components/assistant/agentic-chat-view";
+import { AssistantView } from "@/components/workspace/assistant-view";
 
 export default function AssistantPage({
   params,
@@ -11,5 +11,5 @@ export default function AssistantPage({
   const { locale } = use(params);
   setRequestLocale(locale);
 
-  return <AgenticChatView />;
+  return <AssistantView threadId={null} />;
 }
