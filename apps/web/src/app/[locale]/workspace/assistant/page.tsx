@@ -1,15 +1,25 @@
 import { setRequestLocale } from "next-intl/server";
-import { use } from "react";
 
-import { AssistantView } from "@/components/workspace/assistant-view";
+import { redirect } from "@/i18n/navigation";
 
-export default function AssistantPage({
+export default async function AssistantRedirectPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: string }>;
+  searchParams: Promise<{ prompt?: string | string[] }>;
 }) {
-  const { locale } = use(params);
+  const { locale } = await params;
   setRequestLocale(locale);
 
-  return <AssistantView threadId={null} />;
+  const query = await searchParams;
+  const rawPrompt = Array.isArray(query.prompt)
+    ? query.prompt[0]
+    : query.prompt;
+  const trimmed = rawPrompt?.trim();
+  const href = trimmed
+    ? `/workspace/agent?prompt=${encodeURIComponent(trimmed)}`
+    : "/workspace/agent";
+
+  redirect({ href, locale });
 }

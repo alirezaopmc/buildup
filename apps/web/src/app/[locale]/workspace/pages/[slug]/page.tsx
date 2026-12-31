@@ -48,7 +48,7 @@ export default function CustomWorkspacePage({
     loading,
     error,
     refreshWorkspace,
-    openCopilotWithPrompt,
+    openAssistant,
     removeCustomPage,
     removeWidgetFromPage,
   } = useWorkspace();
@@ -202,7 +202,7 @@ export default function CustomWorkspacePage({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => openCopilotWithPrompt(prompt)}
+                onClick={() => openAssistant(prompt)}
               >
                 <ChatBubbleLeftIcon className="size-3.5" aria-hidden />
                 <span>{prompt}</span>

@@ -22,7 +22,6 @@ import {
   Bars3Icon,
   BoltIcon,
   ChartBarIcon,
-  ChatBubbleLeftIcon,
   ClipboardDocumentListIcon,
   Cog6ToothIcon,
   ExternalLinkIcon,
@@ -41,7 +40,6 @@ import {
   type FormEvent,
   type ReactNode,
   Suspense,
-  useCallback,
   useEffect,
   useMemo,
   useState,
@@ -54,7 +52,6 @@ import {
 } from "@/components/layout/nav-menu-section";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 
-import { CopilotPanel } from "./copilot-panel";
 import { LlmSettingsDialog } from "./llm-settings-dialog";
 import { McpSettingsDialog } from "./mcp-settings-dialog";
 import {
@@ -66,22 +63,15 @@ import { useWorkspace } from "./workspace-context";
 
 function WorkspaceQuerySync({
   onSourceTabChange,
-  onThreadParamChange,
 }: {
   onSourceTabChange: (tab: SourceInspectorTab) => void;
-  onThreadParamChange: (threadId: string | null) => void;
 }) {
   const searchParams = useSearchParams();
   const rawTab = searchParams.get("tab");
-  const rawThread = searchParams.get("thread");
 
   useEffect(() => {
     onSourceTabChange(isSourceInspectorTab(rawTab) ? rawTab : "health");
   }, [onSourceTabChange, rawTab]);
-
-  useEffect(() => {
-    onThreadParamChange(rawThread?.trim() || null);
-  }, [onThreadParamChange, rawThread]);
 
   return null;
 }
@@ -114,17 +104,15 @@ function WorkspaceNavItems({
   const tWs = useTranslations("workspace");
   const tPages = useTranslations("pages");
   const tSources = useTranslations("sources");
-  const tCopilot = useTranslations("copilot");
-  const tAssistant = useTranslations("assistant");
-  const { pages, sources, threads, setCreatePageOpen } = useWorkspace();
+  const { pages, sources, setCreatePageOpen } = useWorkspace();
 
   const isOverview = pathname === "/workspace";
   const isPagesRoute =
     pathname === "/workspace/pages" || pathname.startsWith("/workspace/pages/");
   const isSourceRoute = pathname.startsWith("/workspace/sources");
-  const isAssistantRoute =
-    pathname.startsWith("/workspace/assistant") ||
-    pathname.startsWith("/workspace/agent");
+  const isAgentRoute =
+    pathname.startsWith("/workspace/agent") ||
+    pathname.startsWith("/workspace/assistant");
 
   const pageSubItems = useMemo(
     () => [
@@ -205,36 +193,6 @@ function WorkspaceNavItems({
     ],
   );
 
-  const assistantSubItems = useMemo(
-    () => [
-      {
-        key: "agentic-chat",
-        href: "/workspace/agent",
-        label: tAssistant("title"),
-        active: pathname.startsWith("/workspace/agent"),
-        icon: BoltIcon,
-      },
-      {
-        key: "new-conversation",
-        href: "/workspace/assistant",
-        label: tCopilot("newConversation"),
-        active: pathname === "/workspace/assistant",
-        icon: PlusIcon,
-      },
-      ...threads.slice(0, 5).map((thread) => {
-        const href = `/workspace/assistant/${encodeURIComponent(thread.id)}`;
-        return {
-          key: thread.id,
-          href,
-          label: thread.title,
-          active: pathname === `/workspace/assistant/${thread.id}`,
-          icon: ChatBubbleLeftIcon,
-        };
-      }),
-    ],
-    [pathname, tAssistant, tCopilot, threads],
-  );
-
   return (
     <nav aria-label={tWs("menuLabel")} className="flex flex-col gap-1">
       <NavMenuLink
@@ -278,12 +236,11 @@ function WorkspaceNavItems({
         onNavigate={onNavigate}
       />
 
-      <NavMenuSection
+      <NavMenuLink
+        href="/workspace/agent"
         label={tWs("tabs.assistant")}
-        icon={ChatBubbleLeftIcon}
-        active={isAssistantRoute}
-        defaultOpen={isAssistantRoute || threads.length > 0}
-        items={assistantSubItems}
+        icon={BoltIcon}
+        active={isAgentRoute}
         onNavigate={onNavigate}
       />
 
@@ -383,7 +340,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const tWs = useTranslations("workspace");
   const tPages = useTranslations("pages");
   const tSources = useTranslations("sources");
-  const tCopilot = useTranslations("copilot");
   const tAssistant = useTranslations("assistant");
   const tSettings = useTranslations("settingsPage");
   const tCommon = useTranslations("common");
@@ -397,8 +353,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     sources,
     activeSource,
     pages,
-    copilotOpen,
-    setCopilotOpen,
     createPageOpen,
     setCreatePageOpen,
     inspectorOpen,
@@ -409,20 +363,10 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeSourceTab, setActiveSourceTab] =
     useState<SourceInspectorTab>("health");
-  const [panelThreadId, setPanelThreadId] = useState<string | null>(null);
   const [newPageTitle, setNewPageTitle] = useState("");
   const [creating, setCreating] = useState(false);
-  const [isDesktop, setIsDesktop] = useState(false);
   const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
   const [mcpSettingsOpen, setMcpSettingsOpen] = useState(false);
-
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1024px)");
-    const sync = () => setIsDesktop(mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  }, []);
 
   const currentSource = useMemo(() => {
     const match = pathname.match(/^\/workspace\/sources\/([^/]+)/);
@@ -434,28 +378,10 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   }, [activeSource, pathname, sources]);
 
   const sourceId = currentSource?.id ?? "fryto-prod";
-  const isAgentRoute = pathname.startsWith("/workspace/agent");
+  const isAgentRoute =
+    pathname.startsWith("/workspace/agent") ||
+    pathname.startsWith("/workspace/assistant");
   const isSettingsRoute = pathname.startsWith("/workspace/settings");
-  const isCopilotFullBleed = pathname.startsWith("/workspace/assistant");
-  const isAssistantRoute = isCopilotFullBleed || isAgentRoute;
-
-  const handlePanelThreadChange = useCallback(
-    (nextThreadId: string | null) => {
-      setPanelThreadId(nextThreadId);
-      if (isAssistantRoute || typeof window === "undefined") return;
-      const params = new URLSearchParams(window.location.search);
-      if (nextThreadId) {
-        params.set("thread", nextThreadId);
-      } else {
-        params.delete("thread");
-      }
-      const query = params.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, {
-        scroll: false,
-      });
-    },
-    [isAssistantRoute, pathname, router],
-  );
 
   const shortSourceName = useMemo(() => {
     const raw =
@@ -484,7 +410,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   }, [currentSource?.status, tWs]);
 
   const activeTabId = useMemo(() => {
-    if (isAssistantRoute) return "assistant";
+    if (isAgentRoute) return "assistant";
     if (
       pathname === "/workspace/pages" ||
       pathname.startsWith("/workspace/pages/")
@@ -493,7 +419,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     }
     if (pathname.startsWith("/workspace/sources")) return "source";
     return "overview";
-  }, [isAssistantRoute, pathname]);
+  }, [isAgentRoute, pathname]);
 
   const tabItems: MobileBottomTabItem[] = useMemo(
     () => [
@@ -511,7 +437,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       },
       {
         id: "assistant",
-        href: "/workspace/assistant",
+        href: "/workspace/agent",
         label: tWs("tabs.assistant"),
         icon: <BoltIcon className="size-5" aria-hidden />,
       },
@@ -542,7 +468,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const pageHeaderTitle = useMemo(() => {
     if (isSettingsRoute) return tSettings("title");
     if (isAgentRoute) return tAssistant("title");
-    if (isAssistantRoute) return tCopilot("title");
     if (pathname.startsWith("/workspace/sources")) return tSources("title");
     if (pathname === "/workspace/pages") return tPages("title");
     if (pathname.startsWith("/workspace/pages/")) {
@@ -554,12 +479,10 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     return tWs("tabs.overview");
   }, [
     isAgentRoute,
-    isAssistantRoute,
     isSettingsRoute,
     pages,
     pathname,
     tAssistant,
-    tCopilot,
     tPages,
     tSettings,
     tSources,
@@ -571,10 +494,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-dvh w-full bg-muted/35 text-foreground">
       <Suspense fallback={null}>
-        <WorkspaceQuerySync
-          onSourceTabChange={setActiveSourceTab}
-          onThreadParamChange={setPanelThreadId}
-        />
+        <WorkspaceQuerySync onSourceTabChange={setActiveSourceTab} />
       </Suspense>
 
       {/* Desktop NavRail (1024px+) — wrapped so NavRail's internal md:flex never conflicts */}
@@ -651,16 +571,17 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               <span>{shortSourceName}</span>
             </Button>
 
-            {!isAssistantRoute && !isSettingsRoute ? (
+            {!isAgentRoute && !isSettingsRoute ? (
               <Button
-                type="button"
-                variant={copilotOpen ? "secondary" : "outline"}
+                asChild
+                variant="outline"
                 size="sm"
                 className="hidden lg:inline-flex"
-                onClick={() => setCopilotOpen(!copilotOpen)}
               >
-                <ChatBubbleLeftIcon className="size-4" aria-hidden />
-                <span>{tWs("tabs.assistant")}</span>
+                <Link href="/workspace/agent">
+                  <BoltIcon className="size-4" aria-hidden />
+                  <span>{tWs("tabs.assistant")}</span>
+                </Link>
               </Button>
             ) : null}
           </div>
@@ -669,18 +590,16 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         <div className="flex min-w-0 flex-1">
           <main
             className={
-              isCopilotFullBleed
+              isAgentRoute
                 ? "min-w-0 flex-1 overflow-hidden p-0"
                 : "min-w-0 flex-1 px-3.5 py-3 pb-24 sm:px-6 sm:py-5 lg:pb-8"
             }
           >
             <div
               className={
-                isCopilotFullBleed
+                isAgentRoute
                   ? "h-[calc(100dvh-7rem-env(safe-area-inset-bottom,0px))] w-full lg:h-[calc(100dvh-3.5rem)]"
-                  : isAgentRoute
-                    ? "mx-auto w-full max-w-7xl"
-                    : "mx-auto w-full max-w-6xl"
+                  : "mx-auto w-full max-w-6xl"
               }
             >
               {!error && (loading || !user) ? (
@@ -692,18 +611,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               )}
             </div>
           </main>
-
-          {/* Desktop docked Copilot side panel (hidden on dedicated /workspace/assistant and /workspace/settings routes) */}
-          {copilotOpen && isDesktop && !isAssistantRoute && !isSettingsRoute ? (
-            <aside className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-[380px] shrink-0 border-s border-border lg:flex lg:flex-col">
-              <CopilotPanel
-                variant="panel"
-                threadId={panelThreadId}
-                onThreadChange={handlePanelThreadChange}
-                onClose={() => setCopilotOpen(false)}
-              />
-            </aside>
-          ) : null}
         </div>
       </div>
 

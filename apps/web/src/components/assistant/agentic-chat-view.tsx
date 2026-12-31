@@ -5,9 +5,10 @@ import type {
   AgentRunDetail,
   AgentRunStatus,
   AgUiEnvelope,
-  BrowserSession,
   Conversation,
+  Locale,
   Message,
+  UserLlmSettings,
 } from "@buildup/shared";
 import { ACTIVE_AGENT_RUN_STATUSES } from "@buildup/shared";
 import {
@@ -16,9 +17,11 @@ import {
   AlertTitle,
   Badge,
   Button,
-  Card,
-  CardContent,
-  EmptyState,
+  ConfirmDialog,
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
   Skeleton,
   Spinner,
   toast,
@@ -26,20 +29,28 @@ import {
 import { Textarea } from "@manovaspace/ui/experimental";
 import {
   AlertTriangleIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
   BoltIcon,
   ChatBubbleLeftIcon,
-  ComputerDesktopIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CpuChipIcon,
   GlobeAltIcon,
+  HistoryIcon,
   InformationCircleIcon,
   PlusIcon,
   RectangleStackIcon,
   TrashIcon,
+  WrenchScrewdriverIcon,
   XMarkIcon,
 } from "@manovaspace/ui/icons";
-import { useTranslations } from "next-intl";
+import { useSearchParams } from "next/navigation";
+import { useLocale, useTranslations } from "next-intl";
 import {
   type FormEvent,
   type KeyboardEvent,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -50,21 +61,20 @@ import {
 import { useWorkspace } from "@/components/workspace/workspace-context";
 import { Link } from "@/i18n/navigation";
 import {
+  apiClient,
   cancelRun,
   createConversation,
   deleteConversation,
-  getBrowserSession,
   getRunDetail,
   getRunEventsUrl,
-  listConversationBrowserSessions,
   listConversationMessages,
   listConversations,
   listRunInterrupts,
   startConversationRun,
 } from "@/lib/api-client";
+import { formatAsOf } from "@/lib/format";
 
 import { InterruptCard } from "./interrupt-card";
-import { LiveBrowserViewer } from "./live-browser-viewer";
 
 interface LiveToolActivity {
   id: string;
@@ -75,6 +85,13 @@ interface LiveToolActivity {
 type CreatedOutputItem =
   | { kind: "page"; title: string; slug: string }
   | { kind: "source"; id: string; name: string };
+
+interface ToolPart {
+  type: "tool_activity";
+  toolExecutionId: string;
+  toolName: string;
+  status: string;
+}
 
 const ACTIVE_STATUS_SET = new Set<AgentRunStatus>(ACTIVE_AGENT_RUN_STATUSES);
 
@@ -114,22 +131,209 @@ function extractMessageText(message: Message): string {
     .join("\n");
 }
 
-function findLatestBrowserSessionId(messages: Message[]): string | null {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const parts = messages[i]?.content ?? [];
-    for (let j = parts.length - 1; j >= 0; j -= 1) {
-      const part = parts[j];
-      if (part?.type === "browser_ref" && part.sessionId) {
-        return part.sessionId;
-      }
+function PromptQuerySync({ onPrompt }: { onPrompt: (prompt: string) => void }) {
+  const searchParams = useSearchParams();
+  const prompt = searchParams.get("prompt");
+
+  useEffect(() => {
+    if (prompt?.trim()) {
+      onPrompt(prompt.trim());
     }
-  }
+  }, [onPrompt, prompt]);
+
   return null;
 }
 
-export function AgenticChatView() {
+function ToolStepsDisclosure({ parts }: { parts: ToolPart[] }) {
   const t = useTranslations("assistant");
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="mt-1.5">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <WrenchScrewdriverIcon className="size-3.5 shrink-0" aria-hidden />
+        <span>{t("stepsCount", { count: parts.length })}</span>
+        <ChevronDownIcon
+          className={`size-3.5 shrink-0 transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+          aria-hidden
+        />
+      </button>
+
+      {open ? (
+        <ul className="mt-1.5 flex flex-col gap-1.5 rounded-xl border border-border/60 bg-muted/30 p-2.5">
+          {parts.map((tool) => (
+            <li
+              key={tool.toolExecutionId}
+              className="flex items-center justify-between gap-2 text-xs"
+            >
+              <span
+                dir="ltr"
+                className="truncate font-mono text-[11px] text-foreground"
+              >
+                {tool.toolName}
+              </span>
+              <Badge
+                variant={
+                  tool.status === "failed"
+                    ? "destructive"
+                    : tool.status === "completed"
+                      ? "success"
+                      : "secondary"
+                }
+              >
+                {tool.status}
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function ConversationHistoryList({
+  conversations,
+  selectedId,
+  loading,
+  error,
+  creating,
+  locale,
+  onSelect,
+  onNew,
+  onRetry,
+  onRequestDelete,
+}: {
+  conversations: Conversation[];
+  selectedId: string | null;
+  loading: boolean;
+  error: string | null;
+  creating: boolean;
+  locale: Locale;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+  onRetry: () => void;
+  onRequestDelete: (id: string) => void;
+}) {
+  const t = useTranslations("assistant");
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-2.5">
+      <div className="flex items-center justify-between gap-2 px-1">
+        <span className="truncate text-xs font-medium text-muted-foreground">
+          {t("historyTitle")}
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={creating}
+          onClick={onNew}
+        >
+          {creating ? (
+            <Spinner size="sm" decorative />
+          ) : (
+            <PlusIcon className="size-3.5" aria-hidden />
+          )}
+          <span>{t("conversations.new")}</span>
+        </Button>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {loading ? (
+          <div className="flex flex-col gap-2 px-1">
+            <Skeleton className="h-12 w-full rounded-xl" />
+            <Skeleton className="h-12 w-full rounded-xl" />
+            <Skeleton className="h-12 w-full rounded-xl" />
+          </div>
+        ) : error ? (
+          <Alert variant="destructive">
+            <AlertTriangleIcon className="size-4" aria-hidden />
+            <AlertDescription>
+              <div className="flex flex-col items-start gap-2">
+                <span>{error}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={onRetry}
+                >
+                  {t("common.retry")}
+                </Button>
+              </div>
+            </AlertDescription>
+          </Alert>
+        ) : conversations.length === 0 ? (
+          <p className="px-2 py-8 text-center text-xs leading-relaxed text-muted-foreground">
+            {t("conversations.empty")}
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {conversations.map((conv) => {
+              const isSelected = conv.id === selectedId;
+              return (
+                <li
+                  key={conv.id}
+                  className={`group flex items-center gap-1 rounded-xl px-2.5 py-2 transition-colors ${
+                    isSelected
+                      ? "bg-muted text-foreground"
+                      : "hover:bg-muted/60"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelect(conv.id)}
+                    aria-current={isSelected ? "true" : undefined}
+                    className="flex min-w-0 flex-1 flex-col gap-0.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span
+                      className={`truncate text-sm ${
+                        isSelected
+                          ? "font-medium text-foreground"
+                          : "text-foreground/90"
+                      }`}
+                    >
+                      {conv.title}
+                    </span>
+                    <time className="truncate text-[11px] text-muted-foreground tabular-nums">
+                      {formatAsOf(conv.updatedAt, locale)}
+                    </time>
+                  </button>
+                  <div className="shrink-0 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100">
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={t("conversations.delete")}
+                      onClick={() => onRequestDelete(conv.id)}
+                    >
+                      <TrashIcon className="size-3.5" aria-hidden />
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function AgenticChatView() {
+  const locale = useLocale() as Locale;
+  const isFa = locale === "fa";
+  const t = useTranslations("assistant");
+  const tCommon = useTranslations("common");
   const { refreshWorkspace } = useWorkspace();
+
+  const SendIcon = isFa ? ArrowLeftIcon : ArrowRightIcon;
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -137,6 +341,10 @@ export function AgenticChatView() {
   const [conversationsError, setConversationsError] = useState<string | null>(
     null,
   );
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+
+  const [llmSettings, setLlmSettings] = useState<UserLlmSettings | null>(null);
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -153,15 +361,9 @@ export function AgenticChatView() {
   const [streamNonce, setStreamNonce] = useState(0);
   const [createdOutputs, setCreatedOutputs] = useState<CreatedOutputItem[]>([]);
 
-  const [browserOpen, setBrowserOpen] = useState(false);
-  const [browserSession, setBrowserSession] = useState<BrowserSession | null>(
-    null,
-  );
-
   const [composer, setComposer] = useState("");
   const [sending, setSending] = useState(false);
   const [creatingConv, setCreatingConv] = useState(false);
-  const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
   const [cancellingRun, setCancellingRun] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -174,6 +376,8 @@ export function AgenticChatView() {
     "idle" | "connecting" | "streaming" | "reconnecting" | "error"
   >("idle");
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const seededPromptRef = useRef<string | null>(null);
 
   useEffect(() => {
     conversationsRef.current = conversations;
@@ -190,6 +394,20 @@ export function AgenticChatView() {
   useEffect(() => {
     streamStateRef.current = streamState;
   }, [streamState]);
+
+  useEffect(() => {
+    void apiClient
+      .getLlmSettings()
+      .then((data) => setLlmSettings(data))
+      .catch(() => {});
+  }, []);
+
+  const handlePromptFromUrl = useCallback((prompt: string) => {
+    if (seededPromptRef.current === prompt) return;
+    seededPromptRef.current = prompt;
+    setComposer(prompt);
+    textareaRef.current?.focus();
+  }, []);
 
   const loadConversationsList = useCallback(
     async (preferredId?: string) => {
@@ -230,42 +448,18 @@ export function AgenticChatView() {
     return data;
   }, []);
 
-  const syncBrowserSession = useCallback(async (sessionId: string) => {
+  const refreshInterrupts = useCallback(async (runId: string) => {
     try {
-      const session = await getBrowserSession(sessionId);
-      if (session.status === "closed") {
-        setBrowserSession((prev) => (prev?.id === sessionId ? null : prev));
-      } else {
-        setBrowserSession(session);
+      const list = await listRunInterrupts(runId);
+      if (activeRunIdRef.current === runId) {
+        setInterrupts(list);
       }
     } catch {
-      // Session may be expired or closed.
+      // Transient refresh failures are handled by explicit run load/SSE state.
     }
   }, []);
 
-  const refreshInterrupts = useCallback(
-    async (runId: string) => {
-      try {
-        const list = await listRunInterrupts(runId);
-        if (activeRunIdRef.current === runId) {
-          setInterrupts(list);
-          for (const interrupt of list) {
-            if (interrupt.status === "pending" && interrupt.browserSessionId) {
-              void syncBrowserSession(interrupt.browserSessionId);
-              if (interrupt.type === "browser_takeover") {
-                setBrowserOpen(true);
-              }
-            }
-          }
-        }
-      } catch {
-        // Transient refresh failures are handled by explicit run load/SSE state.
-      }
-    },
-    [syncBrowserSession],
-  );
-
-  // Load selected conversation's messages, active run, interrupts, and latest browser ref.
+  // Load selected conversation's messages, active run, and interrupts.
   useEffect(() => {
     if (!selectedId) {
       setMessages([]);
@@ -273,7 +467,6 @@ export function AgenticChatView() {
       setInterrupts([]);
       setStreamingText("");
       setLiveTools([]);
-      setBrowserSession(null);
       setCreatedOutputs([]);
       setStreamState("idle");
       setStreamError(null);
@@ -290,7 +483,6 @@ export function AgenticChatView() {
     setLiveTools([]);
     setInterrupts([]);
     setActiveRun(null);
-    setBrowserSession(null);
     setCreatedOutputs([]);
     setStreamError(null);
     seenSequencesRef.current = new Set();
@@ -298,23 +490,9 @@ export function AgenticChatView() {
 
     void (async () => {
       try {
-        const [msgs, sessions] = await Promise.all([
-          listConversationMessages(selectedId),
-          listConversationBrowserSessions(selectedId).catch(
-            () => [] as BrowserSession[],
-          ),
-        ]);
+        const msgs = await listConversationMessages(selectedId);
         if (cancelled) return;
         setMessages(msgs);
-
-        if (sessions.length > 0 && sessions[0]) {
-          setBrowserSession(sessions[0]);
-        } else {
-          const lastBrowserId = findLatestBrowserSessionId(msgs);
-          if (lastBrowserId) {
-            void syncBrowserSession(lastBrowserId);
-          }
-        }
 
         const conv = conversationsRef.current.find(
           (item) => item.id === selectedId,
@@ -359,14 +537,14 @@ export function AgenticChatView() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, syncBrowserSession, t]);
+  }, [selectedId, t]);
 
   const activeRunId = activeRun?.id ?? null;
   const activeRunStatus = activeRun?.status ?? null;
   const shouldStreamRun =
     Boolean(activeRunId) && isActiveRunStatus(activeRunStatus);
 
-  // Connect durable SSE stream with cookie auth, sequence deduplication, and reconnect.
+  // Durable SSE stream with cookie auth, sequence deduplication, and reconnect.
   useEffect(() => {
     // Re-run stream connection when an interrupt response triggers a manual reconnect.
     void streamNonce;
@@ -463,13 +641,6 @@ export function AgenticChatView() {
                 ? (resultObj.output as Record<string, unknown>)
                 : null;
             if (
-              toolName === "browser.open" &&
-              typeof output?.sessionId === "string"
-            ) {
-              void syncBrowserSession(output.sessionId);
-              setBrowserOpen(true);
-            }
-            if (
               toolName === "workspace.add_source" &&
               output?.source &&
               typeof output.source === "object"
@@ -481,11 +652,13 @@ export function AgenticChatView() {
                     ? (src.name as Record<string, unknown>)
                     : null;
                 const label =
-                  typeof nameObj?.en === "string"
-                    ? nameObj.en
-                    : typeof nameObj?.fa === "string"
-                      ? nameObj.fa
-                      : src.id;
+                  typeof nameObj?.[locale] === "string"
+                    ? (nameObj[locale] as string)
+                    : typeof nameObj?.en === "string"
+                      ? nameObj.en
+                      : typeof nameObj?.fa === "string"
+                        ? nameObj.fa
+                        : src.id;
                 void refreshWorkspace();
                 setCreatedOutputs((prev) =>
                   prev.some(
@@ -583,13 +756,6 @@ export function AgenticChatView() {
             eventName === "interrupt.cancelled" ||
             eventName === "run.paused"
           ) {
-            if (
-              eventName === "interrupt.created" &&
-              envelope.value &&
-              typeof envelope.value.browserSessionId === "string"
-            ) {
-              void syncBrowserSession(envelope.value.browserSessionId);
-            }
             void refreshInterrupts(envelope.runId);
             void getRunDetail(envelope.runId)
               .then((detail) => {
@@ -598,18 +764,6 @@ export function AgenticChatView() {
                 }
               })
               .catch(() => {});
-          }
-          if (eventName.startsWith("browser.")) {
-            const payloadSessionId =
-              envelope.value && typeof envelope.value.sessionId === "string"
-                ? envelope.value.sessionId
-                : null;
-            if (payloadSessionId) {
-              void syncBrowserSession(payloadSessionId);
-              if (eventName === "browser.session.created") {
-                setBrowserOpen(true);
-              }
-            }
           }
           break;
         }
@@ -685,7 +839,6 @@ export function AgenticChatView() {
           return;
         }
 
-        // Verify whether the run finished while stream closed.
         const detail = await getRunDetail(activeRunId).catch(() => null);
         if (cancelled) return;
         if (detail) {
@@ -737,28 +890,29 @@ export function AgenticChatView() {
     activeRunId,
     shouldStreamRun,
     streamNonce,
+    locale,
     refreshMessages,
     refreshInterrupts,
     refreshWorkspace,
-    syncBrowserSession,
     t,
   ]);
 
-  // Keep latest message visible during streaming.
   useEffect(() => {
-    if (messages.length > 0 || streamingText) {
+    if (messages.length > 0 || streamingText || liveTools.length > 0) {
       messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages.length, streamingText]);
+  }, [messages.length, streamingText, liveTools.length]);
 
   async function handleNewConversation() {
     if (creatingConv) return;
     setCreatingConv(true);
     setActionError(null);
+    setHistoryOpen(false);
     try {
       const created = await createConversation();
       setConversations((prev) => [created, ...prev]);
       setSelectedId(created.id);
+      textareaRef.current?.focus();
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : t("errors.createConversation"),
@@ -768,15 +922,16 @@ export function AgenticChatView() {
     }
   }
 
-  async function handleDeleteConversation(conversationId: string) {
-    if (deletingConvId) return;
-    setDeletingConvId(conversationId);
+  async function handleConfirmDeleteConversation() {
+    if (!deleteTargetId) return;
+    const targetId = deleteTargetId;
+    setDeleteTargetId(null);
     setActionError(null);
     try {
-      await deleteConversation(conversationId);
+      await deleteConversation(targetId);
       setConversations((prev) => {
-        const next = prev.filter((item) => item.id !== conversationId);
-        if (selectedId === conversationId) {
+        const next = prev.filter((item) => item.id !== targetId);
+        if (selectedId === targetId) {
           setSelectedId(next[0]?.id ?? null);
         }
         return next;
@@ -786,66 +941,79 @@ export function AgenticChatView() {
       setActionError(
         err instanceof Error ? err.message : t("errors.deleteConversation"),
       );
-    } finally {
-      setDeletingConvId(null);
     }
   }
 
-  async function handleSendMessage(event?: FormEvent<HTMLFormElement>) {
-    event?.preventDefault();
-    const text = composer.trim();
-    if (!text || sending || isActiveRunStatus(activeRun?.status)) return;
+  const sendPrompt = useCallback(
+    async (rawText: string) => {
+      const text = rawText.trim();
+      if (!text || sending || isActiveRunStatus(activeRun?.status)) return;
 
-    setSending(true);
-    setActionError(null);
-    setStreamError(null);
-    setStreamingText("");
-    setLiveTools([]);
-    setInterrupts([]);
-    setCreatedOutputs([]);
-    seenSequencesRef.current = new Set();
-    lastSequenceRef.current = 0;
+      setSending(true);
+      setActionError(null);
+      setStreamError(null);
+      setStreamingText("");
+      setLiveTools([]);
+      setInterrupts([]);
+      setCreatedOutputs([]);
+      seenSequencesRef.current = new Set();
+      lastSequenceRef.current = 0;
 
-    try {
-      let conversationId = selectedId;
-      if (!conversationId) {
-        const created = await createConversation({
-          title: text.slice(0, 60),
+      try {
+        let conversationId = selectedId;
+        if (!conversationId) {
+          const created = await createConversation({
+            title: text.slice(0, 60),
+          });
+          setConversations((prev) => [created, ...prev]);
+          setSelectedId(created.id);
+          conversationId = created.id;
+        }
+
+        const started = await startConversationRun(conversationId, {
+          message: text,
         });
-        setConversations((prev) => [created, ...prev]);
-        setSelectedId(created.id);
-        conversationId = created.id;
+        setComposer("");
+
+        setConversations((prev) =>
+          prev.map((item) =>
+            item.id === conversationId
+              ? {
+                  ...item,
+                  activeRunId: started.runId,
+                  title:
+                    item.title === "New conversation" ||
+                    item.title === "گفت‌وگوی جدید"
+                      ? text.slice(0, 60)
+                      : item.title,
+                }
+              : item,
+          ),
+        );
+
+        await refreshMessages(conversationId);
+        const detail = await getRunDetail(started.runId);
+        setActiveRun(detail);
+      } catch (err) {
+        setActionError(
+          err instanceof Error ? err.message : t("errors.sendMessage"),
+        );
+      } finally {
+        setSending(false);
       }
+    },
+    [activeRun?.status, refreshMessages, selectedId, sending, t],
+  );
 
-      const started = await startConversationRun(conversationId, {
-        message: text,
-      });
-      setComposer("");
-
-      setConversations((prev) =>
-        prev.map((item) =>
-          item.id === conversationId
-            ? { ...item, activeRunId: started.runId }
-            : item,
-        ),
-      );
-
-      await refreshMessages(conversationId);
-      const detail = await getRunDetail(started.runId);
-      setActiveRun(detail);
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : t("errors.sendMessage"),
-      );
-    } finally {
-      setSending(false);
-    }
+  function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void sendPrompt(composer);
   }
 
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      void handleSendMessage();
+      void sendPrompt(composer);
     }
   }
 
@@ -909,486 +1077,520 @@ export function AgenticChatView() {
     [interrupts],
   );
 
+  const starterCards = useMemo(
+    () => [
+      {
+        key: "connectSource",
+        icon: GlobeAltIcon,
+        title: t("starters.connectSource.title"),
+        prompt: t("starters.connectSource.prompt"),
+      },
+      {
+        key: "inspectSite",
+        icon: ChatBubbleLeftIcon,
+        title: t("starters.inspectSite.title"),
+        prompt: t("starters.inspectSite.prompt"),
+      },
+      {
+        key: "buildDashboard",
+        icon: RectangleStackIcon,
+        title: t("starters.buildDashboard.title"),
+        prompt: t("starters.buildDashboard.prompt"),
+      },
+      {
+        key: "listSources",
+        icon: WrenchScrewdriverIcon,
+        title: t("starters.listSources.title"),
+        prompt: t("starters.listSources.prompt"),
+      },
+    ],
+    [t],
+  );
+
+  const selectedConversation = conversations.find(
+    (item) => item.id === selectedId,
+  );
   const runIsActive = isActiveRunStatus(activeRun?.status);
+  const isEmptyThread =
+    !loadingMessages &&
+    !messagesError &&
+    messages.length === 0 &&
+    !streamingText &&
+    pendingInterrupts.length === 0;
 
   return (
-    <div className="flex min-h-[calc(100dvh-8.5rem)] w-full flex-col gap-4 lg:flex-row">
-      {/* Conversations Sidebar */}
-      <aside className="flex w-full shrink-0 flex-col gap-3 lg:w-64">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-foreground">
-            {t("conversations.title")}
-          </h2>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={creatingConv}
-            onClick={() => void handleNewConversation()}
-          >
-            {creatingConv ? (
-              <Spinner size="sm" decorative />
-            ) : (
-              <PlusIcon className="size-4" aria-hidden />
-            )}
-            <span>{t("conversations.new")}</span>
-          </Button>
-        </div>
+    <div className="flex h-full min-h-0 w-full bg-background">
+      <Suspense fallback={null}>
+        <PromptQuerySync onPrompt={handlePromptFromUrl} />
+      </Suspense>
 
-        <Card size="sm" className="flex flex-col">
-          <CardContent className="flex max-h-56 flex-col gap-1 overflow-y-auto lg:max-h-[calc(100dvh-13rem)]">
-            {loadingConversations ? (
-              <div className="flex flex-col gap-2 py-1">
-                <Skeleton className="h-9 w-full rounded-lg" />
-                <Skeleton className="h-9 w-full rounded-lg" />
-                <Skeleton className="h-9 w-full rounded-lg" />
-              </div>
-            ) : conversationsError ? (
-              <Alert variant="destructive">
-                <AlertTriangleIcon className="size-4" aria-hidden />
-                <AlertDescription>
-                  <div className="flex flex-col items-start gap-2">
-                    <span>{conversationsError}</span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      onClick={() => void loadConversationsList()}
-                    >
-                      {t("common.retry")}
-                    </Button>
-                  </div>
-                </AlertDescription>
-              </Alert>
-            ) : conversations.length === 0 ? (
-              <p className="py-4 text-center text-xs text-muted-foreground">
-                {t("conversations.empty")}
-              </p>
-            ) : (
-              conversations.map((conv) => {
-                const isSelected = conv.id === selectedId;
-                return (
-                  <div
-                    key={conv.id}
-                    className="flex min-w-0 items-center gap-1"
-                  >
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={isSelected ? "secondary" : "ghost"}
-                      className="min-w-0 flex-1 justify-start"
-                      onClick={() => setSelectedId(conv.id)}
-                    >
-                      <ChatBubbleLeftIcon
-                        className="size-4 shrink-0"
-                        aria-hidden
-                      />
-                      <span className="truncate">{conv.title}</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      disabled={deletingConvId === conv.id}
-                      aria-label={t("conversations.delete")}
-                      onClick={() => void handleDeleteConversation(conv.id)}
-                    >
-                      {deletingConvId === conv.id ? (
-                        <Spinner size="sm" decorative />
-                      ) : (
-                        <TrashIcon className="size-3.5" aria-hidden />
-                      )}
-                    </Button>
-                  </div>
-                );
-              })
-            )}
-          </CardContent>
-        </Card>
+      {/* Desktop Conversation History Rail */}
+      <aside className="hidden w-72 shrink-0 flex-col border-e border-border/60 bg-background/60 p-3 lg:flex">
+        <ConversationHistoryList
+          conversations={conversations}
+          selectedId={selectedId}
+          loading={loadingConversations}
+          error={conversationsError}
+          creating={creatingConv}
+          locale={locale}
+          onSelect={setSelectedId}
+          onNew={() => void handleNewConversation()}
+          onRetry={() => void loadConversationsList()}
+          onRequestDelete={setDeleteTargetId}
+        />
       </aside>
 
-      {/* Main Chat Column */}
-      <section className="flex min-w-0 flex-1 flex-col gap-3">
-        {/* Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <BoltIcon className="size-4 text-primary" aria-hidden />
-            <h2 className="text-sm font-semibold text-foreground">
-              {t("title")}
+      {/* Main Conversation Pane */}
+      <section className="flex min-w-0 flex-1 flex-col">
+        {/* Slim Chat Header */}
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2.5 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="shrink-0 lg:hidden"
+              aria-label={t("historyTitle")}
+              onClick={() => setHistoryOpen(true)}
+            >
+              <HistoryIcon className="size-4" aria-hidden />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="shrink-0 lg:hidden"
+              disabled={creatingConv}
+              aria-label={t("conversations.new")}
+              onClick={() => void handleNewConversation()}
+            >
+              <PlusIcon className="size-4" aria-hidden />
+            </Button>
+            <h2 className="truncate text-sm font-semibold text-foreground">
+              {selectedConversation?.title ?? t("newChatTitle")}
             </h2>
             {activeRun ? (
               <Badge variant={getRunStatusBadgeVariant(activeRun.status)}>
                 {t(`run.statuses.${activeRun.status}`)}
               </Badge>
             ) : null}
-            {streamState === "streaming" || streamState === "reconnecting" ? (
-              <Badge variant="outline">{t(`stream.${streamState}`)}</Badge>
+            {streamState === "reconnecting" ? (
+              <Badge variant="outline">{t("stream.reconnecting")}</Badge>
             ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {runIsActive ? (
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={cancellingRun}
-                onClick={() => void handleCancelRun()}
-              >
-                {cancellingRun ? (
-                  <Spinner size="sm" decorative />
-                ) : (
-                  <XMarkIcon className="size-4" aria-hidden />
-                )}
-                <span>
-                  {cancellingRun ? t("run.cancelling") : t("run.cancel")}
-                </span>
+          <div className="flex shrink-0 items-center gap-2">
+            {llmSettings ? (
+              <Button asChild variant="outline" size="xs">
+                <Link href="/workspace/settings">
+                  <CpuChipIcon className="size-3.5" aria-hidden />
+                  {llmSettings.configured && llmSettings.model ? (
+                    <span dir="ltr">{llmSettings.model}</span>
+                  ) : (
+                    <span>{t("configureLlm")}</span>
+                  )}
+                </Link>
               </Button>
             ) : null}
-
-            <Button
-              type="button"
-              variant={browserOpen ? "secondary" : "outline"}
-              size="sm"
-              onClick={() => setBrowserOpen((prev) => !prev)}
-            >
-              <ComputerDesktopIcon className="size-4" aria-hidden />
-              <span>
-                {browserOpen ? t("browser.hidePanel") : t("browser.showPanel")}
-              </span>
-              {browserSession && browserSession.status !== "closed" ? (
-                <Badge variant="success">{t("browser.activeBadge")}</Badge>
-              ) : null}
-            </Button>
           </div>
-        </div>
+        </header>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-4 xl:flex-row">
-          {/* Chat Thread */}
-          <Card className="flex min-w-0 flex-1 flex-col">
-            <CardContent className="flex min-h-[20rem] flex-1 flex-col gap-3 overflow-y-auto xl:max-h-[calc(100dvh-16rem)]">
-              {actionError ? (
-                <Alert variant="destructive">
-                  <AlertTriangleIcon className="size-4" aria-hidden />
-                  <AlertTitle>{t("errors.title")}</AlertTitle>
-                  <AlertDescription>{actionError}</AlertDescription>
-                </Alert>
-              ) : null}
+        {/* Scrollable Message Stream */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
+            {actionError ? (
+              <Alert variant="destructive">
+                <AlertTriangleIcon className="size-4" aria-hidden />
+                <AlertTitle>{t("errors.title")}</AlertTitle>
+                <AlertDescription>{actionError}</AlertDescription>
+              </Alert>
+            ) : null}
 
-              {streamError ? (
-                <Alert variant="destructive">
-                  <AlertTriangleIcon className="size-4" aria-hidden />
-                  <AlertTitle>{t("errors.streamTitle")}</AlertTitle>
-                  <AlertDescription>{streamError}</AlertDescription>
-                </Alert>
-              ) : null}
+            {streamError ? (
+              <Alert variant="destructive">
+                <AlertTriangleIcon className="size-4" aria-hidden />
+                <AlertTitle>{t("errors.streamTitle")}</AlertTitle>
+                <AlertDescription>{streamError}</AlertDescription>
+              </Alert>
+            ) : null}
 
-              {loadingMessages ? (
-                <div className="flex flex-col gap-3 py-4">
-                  <Skeleton className="h-14 w-3/4 rounded-xl" />
-                  <Skeleton className="ms-auto h-12 w-2/3 rounded-xl" />
-                  <Skeleton className="h-20 w-4/5 rounded-xl" />
-                </div>
-              ) : messagesError ? (
-                <Alert variant="destructive">
-                  <AlertTriangleIcon className="size-4" aria-hidden />
-                  <AlertTitle>{t("errors.title")}</AlertTitle>
-                  <AlertDescription>
-                    <div className="flex flex-col items-start gap-2">
-                      <span>{messagesError}</span>
-                      {selectedId ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void refreshMessages(selectedId)}
-                        >
-                          {t("common.retry")}
-                        </Button>
-                      ) : null}
-                    </div>
-                  </AlertDescription>
-                </Alert>
-              ) : messages.length === 0 &&
-                !streamingText &&
-                pendingInterrupts.length === 0 ? (
-                <div className="my-auto py-8">
-                  <EmptyState
-                    icon={<ChatBubbleLeftIcon className="size-6" aria-hidden />}
-                    title={t("emptyTitle")}
-                    description={t("emptyDescription")}
-                  />
-                </div>
-              ) : (
-                <div className="flex flex-col gap-3">
-                  {messages.map((message) => {
-                    const isUser = message.role === "user";
-                    const text = extractMessageText(message);
-                    const toolParts = message.content.filter(
-                      (
-                        part,
-                      ): part is {
-                        type: "tool_activity";
-                        toolExecutionId: string;
-                        toolName: string;
-                        status: string;
-                      } => part.type === "tool_activity",
-                    );
-                    const browserParts = message.content.filter(
-                      (
-                        part,
-                      ): part is {
-                        type: "browser_ref";
-                        sessionId: string;
-                        url?: string;
-                      } => part.type === "browser_ref",
-                    );
-
-                    return (
-                      <div
-                        key={message.id}
-                        className={`flex flex-col gap-1.5 ${
-                          isUser ? "items-end" : "items-start"
-                        }`}
+            {loadingMessages ? (
+              <div className="flex flex-col gap-4 py-4">
+                <Skeleton className="ms-auto h-12 w-2/3 rounded-2xl" />
+                <Skeleton className="h-20 w-4/5 rounded-2xl" />
+                <Skeleton className="h-14 w-3/4 rounded-2xl" />
+              </div>
+            ) : messagesError ? (
+              <Alert variant="destructive">
+                <AlertTriangleIcon className="size-4" aria-hidden />
+                <AlertTitle>{t("errors.title")}</AlertTitle>
+                <AlertDescription>
+                  <div className="flex flex-col items-start gap-2">
+                    <span>{messagesError}</span>
+                    {selectedId ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void refreshMessages(selectedId)}
                       >
-                        <div
-                          className={`max-w-[90%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
-                            isUser
-                              ? "bg-primary text-primary-foreground"
-                              : "border border-border bg-muted/40 text-foreground"
-                          }`}
-                        >
-                          {text ||
-                            (toolParts.length > 0 ? t("run.toolStep") : "")}
-                        </div>
+                        {t("common.retry")}
+                      </Button>
+                    ) : null}
+                  </div>
+                </AlertDescription>
+              </Alert>
+            ) : isEmptyThread ? (
+              <div className="flex flex-col items-center gap-6 py-8 sm:py-14">
+                <div className="flex flex-col items-center gap-3 text-center">
+                  <div className="flex size-12 items-center justify-center rounded-2xl border border-border/70 bg-card text-primary shadow-xs">
+                    <BoltIcon className="size-6" aria-hidden />
+                  </div>
+                  <h3 className="text-xl font-semibold tracking-tight text-foreground">
+                    {t("emptyTitle")}
+                  </h3>
+                  <p className="max-w-lg text-sm leading-relaxed text-muted-foreground">
+                    {t("emptyDescription")}
+                  </p>
+                </div>
 
-                        {toolParts.length > 0 ? (
-                          <div className="flex flex-wrap gap-1.5">
-                            {toolParts.map((tool) => (
-                              <Badge
-                                key={tool.toolExecutionId}
-                                variant={
-                                  tool.status === "failed"
-                                    ? "destructive"
-                                    : tool.status === "completed"
-                                      ? "success"
-                                      : "secondary"
-                                }
-                              >
-                                {tool.toolName} · {tool.status}
-                              </Badge>
-                            ))}
-                          </div>
-                        ) : null}
-
-                        {browserParts.length > 0 ? (
-                          <div className="flex flex-wrap gap-1.5">
-                            {browserParts.map((ref) => (
-                              <Button
-                                key={ref.sessionId}
-                                type="button"
-                                variant="outline"
-                                size="xs"
-                                onClick={() => {
-                                  setBrowserOpen(true);
-                                  void syncBrowserSession(ref.sessionId);
-                                }}
-                              >
-                                <ComputerDesktopIcon
-                                  className="size-3.5"
-                                  aria-hidden
-                                />
-                                <span>{t("browser.openLinked")}</span>
-                              </Button>
-                            ))}
-                          </div>
-                        ) : null}
+                {llmSettings && !llmSettings.configured ? (
+                  <Alert variant="warning" className="w-full max-w-xl">
+                    <AlertTriangleIcon className="size-4" aria-hidden />
+                    <AlertTitle>{t("llmMissingTitle")}</AlertTitle>
+                    <AlertDescription>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span>{t("llmMissingDescription")}</span>
+                        <Button asChild size="sm" variant="outline">
+                          <Link href="/workspace/settings">
+                            {t("configureLlm")}
+                          </Link>
+                        </Button>
                       </div>
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+
+                <div className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {starterCards.map((card) => {
+                    const Icon = card.icon;
+                    return (
+                      <button
+                        key={card.key}
+                        type="button"
+                        disabled={sending || runIsActive}
+                        onClick={() => void sendPrompt(card.prompt)}
+                        className="flex flex-col items-start gap-1.5 rounded-2xl border border-border/70 bg-card p-3.5 text-start shadow-xs transition-colors hover:border-border hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                      >
+                        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                          <Icon
+                            className="size-4 shrink-0 text-primary"
+                            aria-hidden
+                          />
+                          <span>{card.title}</span>
+                        </div>
+                        <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                          {card.prompt}
+                        </p>
+                      </button>
                     );
                   })}
+                </div>
+              </div>
+            ) : (
+              <>
+                {messages.map((message) => {
+                  const isUser = message.role === "user";
+                  const text = extractMessageText(message);
+                  const toolParts = message.content.filter(
+                    (part): part is ToolPart => part.type === "tool_activity",
+                  );
 
-                  {/* Live tool call badges */}
-                  {runIsActive && liveTools.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {liveTools.map((tool) => (
-                        <Badge
-                          key={tool.id}
-                          variant={
-                            tool.status === "failed"
-                              ? "destructive"
-                              : tool.status === "completed"
-                                ? "success"
-                                : "secondary"
-                          }
-                        >
-                          {tool.name} · {t(`run.toolStatuses.${tool.status}`)}
-                        </Badge>
-                      ))}
-                    </div>
-                  ) : null}
+                  if (isUser) {
+                    return (
+                      <div key={message.id} className="flex justify-end">
+                        <div className="max-w-[85%] rounded-2xl bg-primary px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-primary-foreground shadow-xs">
+                          {text}
+                        </div>
+                      </div>
+                    );
+                  }
 
-                  {/* Live streaming assistant text delta */}
-                  {streamingText ? (
-                    <div className="flex flex-col items-start gap-1">
-                      <div className="max-w-[90%] rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
-                        {streamingText}
+                  return (
+                    <div
+                      key={message.id}
+                      className="flex items-start gap-3 text-start"
+                    >
+                      <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-card text-primary">
+                        <BoltIcon className="size-3.5" aria-hidden />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        {text ? (
+                          <div className="text-sm leading-7 whitespace-pre-wrap text-foreground">
+                            {text}
+                          </div>
+                        ) : toolParts.length > 0 ? (
+                          <p className="text-xs text-muted-foreground">
+                            {t("run.toolStep")}
+                          </p>
+                        ) : null}
+                        {toolParts.length > 0 ? (
+                          <ToolStepsDisclosure parts={toolParts} />
+                        ) : null}
                       </div>
                     </div>
-                  ) : runIsActive && pendingInterrupts.length === 0 ? (
+                  );
+                })}
+
+                {/* Live Tool Execution Progress */}
+                {runIsActive && liveTools.length > 0 ? (
+                  <div className="flex items-start gap-3">
+                    <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-card text-primary">
+                      <WrenchScrewdriverIcon className="size-3.5" aria-hidden />
+                    </div>
+                    <div className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-2xl border border-border/70 bg-muted/30 p-3">
+                      {liveTools.map((tool) => (
+                        <div
+                          key={tool.id}
+                          className="flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            {tool.status === "running" ? (
+                              <Spinner size="sm" decorative />
+                            ) : tool.status === "completed" ? (
+                              <CheckIcon
+                                className="size-3.5 shrink-0 text-status-success"
+                                aria-hidden
+                              />
+                            ) : (
+                              <AlertTriangleIcon
+                                className="size-3.5 shrink-0 text-destructive"
+                                aria-hidden
+                              />
+                            )}
+                            <span
+                              dir="ltr"
+                              className="truncate font-mono text-[11px] text-foreground"
+                            >
+                              {tool.name}
+                            </span>
+                          </div>
+                          <Badge
+                            variant={
+                              tool.status === "failed"
+                                ? "destructive"
+                                : tool.status === "completed"
+                                  ? "success"
+                                  : "secondary"
+                            }
+                          >
+                            {t(`run.toolStatuses.${tool.status}`)}
+                          </Badge>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Live Streaming Assistant Reply */}
+                {streamingText ? (
+                  <div className="flex items-start gap-3">
+                    <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-card text-primary">
+                      <BoltIcon className="size-3.5" aria-hidden />
+                    </div>
+                    <div className="min-w-0 flex-1 text-sm leading-7 whitespace-pre-wrap text-foreground">
+                      {streamingText}
+                    </div>
+                  </div>
+                ) : runIsActive && pendingInterrupts.length === 0 ? (
+                  <div className="flex items-center gap-3">
+                    <div className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-card text-primary">
+                      <BoltIcon className="size-3.5" aria-hidden />
+                    </div>
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
                       <Spinner size="sm" decorative />
                       <span>{t("run.thinking")}</span>
                     </div>
-                  ) : null}
+                  </div>
+                ) : null}
 
-                  {/* Pending Interrupts */}
-                  {pendingInterrupts.map((interrupt) => (
-                    <InterruptCard
-                      key={interrupt.id}
-                      interrupt={interrupt}
-                      onUpdated={handleInterruptUpdated}
-                      onOpenBrowser={() => setBrowserOpen(true)}
-                    />
-                  ))}
+                {/* Pending & Recently Resolved Interrupt Cards */}
+                {pendingInterrupts.map((interrupt) => (
+                  <InterruptCard
+                    key={interrupt.id}
+                    interrupt={interrupt}
+                    onUpdated={handleInterruptUpdated}
+                  />
+                ))}
 
-                  {/* Recently resolved interrupts (non-secret summaries only) */}
-                  {recentResolvedInterrupts.map((interrupt) => (
-                    <InterruptCard
-                      key={interrupt.id}
-                      interrupt={interrupt}
-                      onUpdated={handleInterruptUpdated}
-                    />
-                  ))}
+                {recentResolvedInterrupts.map((interrupt) => (
+                  <InterruptCard
+                    key={interrupt.id}
+                    interrupt={interrupt}
+                    onUpdated={handleInterruptUpdated}
+                  />
+                ))}
 
-                  {/* Created Sources & Output Pages */}
-                  {createdOutputs.length > 0 ? (
-                    <div className="flex flex-wrap gap-2">
-                      {createdOutputs.map((output) =>
-                        output.kind === "page" ? (
-                          <Button
-                            key={`page-${output.slug}`}
-                            asChild
-                            variant="outline"
-                            size="sm"
-                          >
-                            <Link href={`/workspace/pages/${output.slug}`}>
-                              <RectangleStackIcon
-                                className="size-4"
-                                aria-hidden
-                              />
-                              <span>
-                                {t("outputs.openPage", { title: output.title })}
-                              </span>
-                            </Link>
-                          </Button>
-                        ) : (
-                          <Button
-                            key={`source-${output.id}`}
-                            asChild
-                            variant="outline"
-                            size="sm"
-                          >
-                            <Link href={`/workspace/sources/${output.id}`}>
-                              <GlobeAltIcon className="size-4" aria-hidden />
-                              <span>
-                                {t("outputs.inspectSource", {
-                                  name: output.name,
-                                })}
-                              </span>
-                            </Link>
-                          </Button>
-                        ),
-                      )}
-                    </div>
-                  ) : null}
+                {/* Created Sources & Output Pages */}
+                {createdOutputs.length > 0 ? (
+                  <div className="flex flex-wrap gap-2 rounded-2xl border border-border/70 bg-card p-3">
+                    {createdOutputs.map((output) =>
+                      output.kind === "page" ? (
+                        <Button
+                          key={`page-${output.slug}`}
+                          asChild
+                          variant="outline"
+                          size="sm"
+                        >
+                          <Link href={`/workspace/pages/${output.slug}`}>
+                            <RectangleStackIcon
+                              className="size-4"
+                              aria-hidden
+                            />
+                            <span>
+                              {t("outputs.openPage", { title: output.title })}
+                            </span>
+                          </Link>
+                        </Button>
+                      ) : (
+                        <Button
+                          key={`source-${output.id}`}
+                          asChild
+                          variant="outline"
+                          size="sm"
+                        >
+                          <Link href={`/workspace/sources/${output.id}`}>
+                            <GlobeAltIcon className="size-4" aria-hidden />
+                            <span>
+                              {t("outputs.inspectSource", {
+                                name: output.name,
+                              })}
+                            </span>
+                          </Link>
+                        </Button>
+                      ),
+                    )}
+                  </div>
+                ) : null}
+              </>
+            )}
 
-                  <div ref={messagesEndRef} />
-                </div>
-              )}
-            </CardContent>
+            <div ref={messagesEndRef} />
+          </div>
+        </div>
 
-            {/* Composer */}
-            <div className="border-t border-border p-3">
-              {pendingInterrupts.length > 0 ? (
-                <Alert variant="warning" className="mb-2">
-                  <InformationCircleIcon className="size-4" aria-hidden />
-                  <AlertDescription>
-                    {t("interrupts.pendingBanner")}
-                  </AlertDescription>
-                </Alert>
-              ) : null}
+        {/* Bottom Composer */}
+        <div className="shrink-0 border-t border-border/60 bg-background px-3 py-3 sm:px-6">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+            {pendingInterrupts.length > 0 ? (
+              <Alert variant="warning">
+                <InformationCircleIcon className="size-4" aria-hidden />
+                <AlertDescription>
+                  {t("interrupts.pendingBanner")}
+                </AlertDescription>
+              </Alert>
+            ) : null}
 
-              <form
-                onSubmit={(event) => void handleSendMessage(event)}
-                className="flex flex-col gap-2 sm:flex-row sm:items-end"
-              >
-                <Textarea
-                  value={composer}
-                  rows={2}
-                  disabled={sending || runIsActive}
-                  placeholder={t("composerPlaceholder")}
-                  aria-label={t("composerPlaceholder")}
-                  className="min-w-0 flex-1"
-                  onKeyDown={handleComposerKeyDown}
-                  onChange={(event) => setComposer(event.target.value)}
-                />
+            <form
+              onSubmit={handleFormSubmit}
+              className="flex items-end gap-2 rounded-2xl border border-border bg-card p-2 shadow-xs transition-colors focus-within:border-ring"
+            >
+              <Textarea
+                ref={textareaRef}
+                value={composer}
+                rows={1}
+                disabled={sending || runIsActive}
+                placeholder={t("composerPlaceholder")}
+                aria-label={t("composerPlaceholder")}
+                className="min-h-10 min-w-0 flex-1 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
+                onKeyDown={handleComposerKeyDown}
+                onChange={(event) => setComposer(event.target.value)}
+              />
+
+              {runIsActive ? (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={cancellingRun}
+                  onClick={() => void handleCancelRun()}
+                >
+                  {cancellingRun ? (
+                    <Spinner size="sm" decorative />
+                  ) : (
+                    <XMarkIcon className="size-4" aria-hidden />
+                  )}
+                  <span>{cancellingRun ? t("run.cancelling") : t("stop")}</span>
+                </Button>
+              ) : (
                 <Button
                   type="submit"
-                  disabled={!composer.trim() || sending || runIsActive}
-                  className="w-full sm:w-auto"
+                  size="icon-sm"
+                  aria-label={t("send")}
+                  disabled={!composer.trim() || sending}
                 >
                   {sending ? (
-                    <>
-                      <Spinner size="sm" decorative />
-                      <span>{t("sending")}</span>
-                    </>
+                    <Spinner size="sm" decorative />
                   ) : (
-                    <span>{t("send")}</span>
+                    <SendIcon className="size-4" aria-hidden />
                   )}
                 </Button>
-              </form>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {t("secretSafetyNote")}
-              </p>
-            </div>
-          </Card>
-
-          {/* Toggleable Live Browser Viewer Panel */}
-          {browserOpen ? (
-            <div className="w-full shrink-0 xl:w-[460px]">
-              {selectedId ? (
-                <LiveBrowserViewer
-                  conversationId={selectedId}
-                  session={browserSession}
-                  onSessionChange={setBrowserSession}
-                />
-              ) : (
-                <Card size="sm">
-                  <CardContent>
-                    <EmptyState
-                      icon={
-                        <ComputerDesktopIcon className="size-6" aria-hidden />
-                      }
-                      title={t("browser.noConversationTitle")}
-                      description={t("browser.noConversationDescription")}
-                      action={
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={() => void handleNewConversation()}
-                        >
-                          <PlusIcon className="size-4" aria-hidden />
-                          <span>{t("conversations.new")}</span>
-                        </Button>
-                      }
-                    />
-                  </CardContent>
-                </Card>
               )}
+            </form>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
+              <span>{t("secretSafetyNote")}</span>
+              <span>{t("composerHint")}</span>
             </div>
-          ) : null}
+          </div>
         </div>
       </section>
+
+      {/* Mobile Conversation History Sheet */}
+      <Sheet open={historyOpen} onOpenChange={setHistoryOpen}>
+        <SheetContent
+          side="start"
+          closeLabel={tCommon("close")}
+          className="flex w-76 max-w-[85vw] flex-col gap-0 p-0 lg:hidden"
+        >
+          <SheetHeader className="border-b border-border/60 px-4 py-3.5">
+            <SheetTitle>{t("historyTitle")}</SheetTitle>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 p-3">
+            <ConversationHistoryList
+              conversations={conversations}
+              selectedId={selectedId}
+              loading={loadingConversations}
+              error={conversationsError}
+              creating={creatingConv}
+              locale={locale}
+              onSelect={(id) => {
+                setSelectedId(id);
+                setHistoryOpen(false);
+              }}
+              onNew={() => void handleNewConversation()}
+              onRetry={() => void loadConversationsList()}
+              onRequestDelete={(id) => {
+                setHistoryOpen(false);
+                setDeleteTargetId(id);
+              }}
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <ConfirmDialog
+        open={Boolean(deleteTargetId)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTargetId(null);
+        }}
+        title={t("deleteConfirmTitle")}
+        description={t("deleteConfirmDescription")}
+        confirmLabel={t("confirmDelete")}
+        cancelLabel={t("cancel")}
+        variant="destructive"
+        onConfirm={() => void handleConfirmDeleteConversation()}
+      />
     </div>
   );
 }
