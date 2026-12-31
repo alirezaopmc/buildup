@@ -1,0 +1,362 @@
+"use client";
+
+import type {
+  AuthUser,
+  DashboardPage,
+  SourceManifest,
+  SourceSummary,
+  WidgetSpec,
+} from "@buildup/shared";
+import { toast } from "@manovaspace/ui";
+import { useTranslations } from "next-intl";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+
+import { usePathname, useRouter } from "@/i18n/navigation";
+import { ApiError, apiClient } from "@/lib/api-client";
+
+export interface WorkspaceContextValue {
+  user: AuthUser | null;
+  sources: SourceSummary[];
+  activeSource: SourceSummary | null;
+  activeManifest: SourceManifest | null;
+  pages: DashboardPage[];
+  loading: boolean;
+  error: string | null;
+  copilotOpen: boolean;
+  copilotSeedPrompt: string | null;
+  pagesSheetOpen: boolean;
+  createPageOpen: boolean;
+  inspectorOpen: boolean;
+  activePage: DashboardPage | null;
+  setCopilotOpen: (open: boolean) => void;
+  openCopilotWithPrompt: (prompt?: string) => void;
+  clearCopilotSeedPrompt: () => void;
+  setPagesSheetOpen: (open: boolean) => void;
+  setCreatePageOpen: (open: boolean) => void;
+  setInspectorOpen: (open: boolean) => void;
+  refreshWorkspace: () => Promise<void>;
+  refreshSource: (sourceId: string) => Promise<SourceSummary | null>;
+  createCustomPage: (title: string) => Promise<DashboardPage | null>;
+  removeCustomPage: (pageId: string) => Promise<boolean>;
+  pinWidgetToPage: (
+    pageId: string,
+    spec: WidgetSpec,
+    queryParams?: Record<string, unknown>,
+  ) => Promise<boolean>;
+  removeWidgetFromPage: (pageId: string, widgetId: string) => Promise<boolean>;
+  handleLogout: () => Promise<void>;
+}
+
+const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
+
+function buildPageSlug(title: string): string {
+  const ascii = title
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  if (ascii.length >= 2) {
+    return `${ascii.slice(0, 48)}-${Date.now().toString(36).slice(-4)}`;
+  }
+  return `page-${Date.now().toString(36)}`;
+}
+
+export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const tPages = useTranslations("pages");
+  const tCommon = useTranslations("common");
+  const tCopilot = useTranslations("copilot");
+
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [sources, setSources] = useState<SourceSummary[]>([]);
+  const [activeManifest, setActiveManifest] = useState<SourceManifest | null>(
+    null,
+  );
+  const [pages, setPages] = useState<DashboardPage[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const [copilotSeedPrompt, setCopilotSeedPrompt] = useState<string | null>(
+    null,
+  );
+  const [pagesSheetOpen, setPagesSheetOpen] = useState(false);
+  const [createPageOpen, setCreatePageOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+
+  // Open Copilot side panel by default only on wide desktop screens (1440px+).
+  useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(min-width: 1280px)").matches
+    ) {
+      setCopilotOpen(true);
+    }
+  }, []);
+
+  const refreshWorkspace = useCallback(async () => {
+    setError(null);
+    try {
+      const me = await apiClient.getMe();
+      setUser(me);
+
+      const [sourceList, pageList] = await Promise.all([
+        apiClient.listSources(),
+        apiClient.listPages(),
+      ]);
+
+      setSources(sourceList);
+      setPages(pageList);
+
+      const primarySource = sourceList[0] ?? null;
+      if (primarySource) {
+        try {
+          const manifest = await apiClient.getSourceManifest(primarySource.id);
+          setActiveManifest(manifest);
+        } catch {
+          setActiveManifest(null);
+        }
+      } else {
+        setActiveManifest(null);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        router.replace("/login");
+        return;
+      }
+      setError(err instanceof Error ? err.message : tCommon("error"));
+    } finally {
+      setLoading(false);
+    }
+  }, [router, tCommon]);
+
+  useEffect(() => {
+    void refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  const activeSource = useMemo(() => sources[0] ?? null, [sources]);
+
+  const activePage = useMemo(() => {
+    if (pages.length === 0) return null;
+    const match = pathname.match(/^\/workspace\/pages\/([^/]+)/);
+    if (match?.[1]) {
+      const slug = decodeURIComponent(match[1]);
+      return pages.find((page) => page.slug === slug) ?? null;
+    }
+    return pages.find((page) => page.isDefault) ?? pages[0] ?? null;
+  }, [pages, pathname]);
+
+  const openCopilotWithPrompt = useCallback((prompt?: string) => {
+    if (prompt) {
+      setCopilotSeedPrompt(prompt);
+    }
+    setCopilotOpen(true);
+  }, []);
+
+  const clearCopilotSeedPrompt = useCallback(() => {
+    setCopilotSeedPrompt(null);
+  }, []);
+
+  const refreshSource = useCallback(async (sourceId: string) => {
+    try {
+      const updated = await apiClient.getSource(sourceId);
+      setSources((prev) =>
+        prev.map((item) => (item.id === sourceId ? updated : item)),
+      );
+      return updated;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const createCustomPage = useCallback(
+    async (title: string): Promise<DashboardPage | null> => {
+      const sourceId = activeSource?.id ?? "fryto-prod";
+      const trimmed = title.trim();
+      if (!trimmed) return null;
+
+      try {
+        const created = await apiClient.createPage({
+          sourceId,
+          title: trimmed,
+          slug: buildPageSlug(trimmed),
+        });
+        setPages((prev) => [...prev, created]);
+        toast({ title: tPages("createdToast") });
+        return created;
+      } catch (err) {
+        toast({
+          variant: "destructive",
+          title: err instanceof Error ? err.message : tCommon("error"),
+        });
+        return null;
+      }
+    },
+    [activeSource?.id, tCommon, tPages],
+  );
+
+  const removeCustomPage = useCallback(
+    async (pageId: string): Promise<boolean> => {
+      try {
+        await apiClient.deletePage(pageId);
+        setPages((prev) => prev.filter((page) => page.id !== pageId));
+        toast({ title: tPages("deletedToast") });
+        return true;
+      } catch (err) {
+        toast({
+          variant: "destructive",
+          title: err instanceof Error ? err.message : tCommon("error"),
+        });
+        return false;
+      }
+    },
+    [tCommon, tPages],
+  );
+
+  const pinWidgetToPage = useCallback(
+    async (
+      pageId: string,
+      spec: WidgetSpec,
+      queryParams: Record<string, unknown> = {},
+    ): Promise<boolean> => {
+      try {
+        const record = await apiClient.pinWidget(pageId, {
+          spec,
+          queryParams,
+        });
+        setPages((prev) =>
+          prev.map((page) =>
+            page.id === pageId
+              ? { ...page, widgets: [...page.widgets, record] }
+              : page,
+          ),
+        );
+        toast({ title: tCopilot("pinned") });
+        return true;
+      } catch (err) {
+        toast({
+          variant: "destructive",
+          title: err instanceof Error ? err.message : tCommon("error"),
+        });
+        return false;
+      }
+    },
+    [tCommon, tCopilot],
+  );
+
+  const removeWidgetFromPage = useCallback(
+    async (pageId: string, widgetId: string): Promise<boolean> => {
+      try {
+        await apiClient.deleteWidget(pageId, widgetId);
+        setPages((prev) =>
+          prev.map((page) =>
+            page.id === pageId
+              ? {
+                  ...page,
+                  widgets: page.widgets.filter((w) => w.id !== widgetId),
+                }
+              : page,
+          ),
+        );
+        return true;
+      } catch (err) {
+        toast({
+          variant: "destructive",
+          title: err instanceof Error ? err.message : tCommon("error"),
+        });
+        return false;
+      }
+    },
+    [tCommon],
+  );
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await apiClient.logout();
+    } catch {
+      // Clear local state and redirect even if logout fails remotely.
+    }
+    setUser(null);
+    router.replace("/login");
+  }, [router]);
+
+  const value = useMemo<WorkspaceContextValue>(
+    () => ({
+      user,
+      sources,
+      activeSource,
+      activeManifest,
+      pages,
+      loading,
+      error,
+      copilotOpen,
+      copilotSeedPrompt,
+      pagesSheetOpen,
+      createPageOpen,
+      inspectorOpen,
+      activePage,
+      setCopilotOpen,
+      openCopilotWithPrompt,
+      clearCopilotSeedPrompt,
+      setPagesSheetOpen,
+      setCreatePageOpen,
+      setInspectorOpen,
+      refreshWorkspace,
+      refreshSource,
+      createCustomPage,
+      removeCustomPage,
+      pinWidgetToPage,
+      removeWidgetFromPage,
+      handleLogout,
+    }),
+    [
+      user,
+      sources,
+      activeSource,
+      activeManifest,
+      pages,
+      loading,
+      error,
+      copilotOpen,
+      copilotSeedPrompt,
+      pagesSheetOpen,
+      createPageOpen,
+      inspectorOpen,
+      activePage,
+      openCopilotWithPrompt,
+      clearCopilotSeedPrompt,
+      refreshWorkspace,
+      refreshSource,
+      createCustomPage,
+      removeCustomPage,
+      pinWidgetToPage,
+      removeWidgetFromPage,
+      handleLogout,
+    ],
+  );
+
+  return (
+    <WorkspaceContext.Provider value={value}>
+      {children}
+    </WorkspaceContext.Provider>
+  );
+}
+
+export function useWorkspace() {
+  const context = useContext(WorkspaceContext);
+  if (!context) {
+    throw new Error("useWorkspace must be used inside WorkspaceProvider");
+  }
+  return context;
+}
