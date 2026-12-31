@@ -2,6 +2,8 @@
 
 import { Fragment, type ReactNode } from "react";
 
+import { Link } from "@/i18n/navigation";
+
 type TableAlign = "start" | "center" | "end";
 
 interface KeyedLine {
@@ -387,16 +389,24 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
       if (safeHref) {
         const external =
           safeHref.startsWith("http://") || safeHref.startsWith("https://");
+        const linkClassName =
+          "font-medium text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:decoration-primary";
         nodes.push(
-          <a
-            key={key}
-            href={safeHref}
-            target={external ? "_blank" : undefined}
-            rel={external ? "noopener noreferrer" : undefined}
-            className="font-medium text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:decoration-primary"
-          >
-            {renderInline(label, key, depth + 1)}
-          </a>,
+          external ? (
+            <a
+              key={key}
+              href={safeHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={linkClassName}
+            >
+              {renderInline(label, key, depth + 1)}
+            </a>
+          ) : (
+            <Link key={key} href={safeHref} className={linkClassName}>
+              {renderInline(label, key, depth + 1)}
+            </Link>
+          ),
         );
       } else {
         nodes.push(label);

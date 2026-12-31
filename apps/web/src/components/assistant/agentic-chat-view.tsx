@@ -22,6 +22,7 @@ import {
   Badge,
   Button,
   ConfirmDialog,
+  persianizeDigits,
   Sheet,
   SheetContent,
   SheetHeader,
@@ -90,7 +91,7 @@ interface LiveToolActivity {
 }
 
 type CreatedOutputItem =
-  | { kind: "page"; title: string; slug: string }
+  | { kind: "page"; title: string; slug: string; widgetCount?: number }
   | { kind: "source"; id: string; name: string };
 
 interface SendPromptOptions {
@@ -164,6 +165,148 @@ function extractMessageText(message: Message): string {
     )
     .map((part) => part.text)
     .join("\n");
+}
+
+function extractMessageOutputs(message: Message): CreatedOutputItem[] {
+  const outputs: CreatedOutputItem[] = [];
+  const seen = new Set<string>();
+  for (const part of message.content) {
+    if (part.type === "page_ref") {
+      const key = `page:${part.slug}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      outputs.push({
+        kind: "page",
+        slug: part.slug,
+        title: part.title,
+        ...(part.widgetCount !== undefined
+          ? { widgetCount: part.widgetCount }
+          : {}),
+      });
+    } else if (part.type === "source_ref") {
+      const key = `source:${part.sourceId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      outputs.push({
+        kind: "source",
+        id: part.sourceId,
+        name: part.name,
+      });
+    }
+  }
+  return outputs;
+}
+
+function getOutputKey(output: CreatedOutputItem): string {
+  return output.kind === "page" ? `page:${output.slug}` : `source:${output.id}`;
+}
+
+function CreatedOutputCards({
+  outputs,
+  locale,
+  sources,
+}: {
+  outputs: CreatedOutputItem[];
+  locale: Locale;
+  sources: SourceSummary[];
+}) {
+  const t = useTranslations("assistant.outputs");
+  const isFa = locale === "fa";
+  const TrailingChevron = isFa ? ChevronLeftIcon : ChevronRightIcon;
+
+  if (outputs.length === 0) return null;
+
+  return (
+    <div className="mt-2.5 flex flex-col gap-2">
+      {outputs.map((output) => {
+        if (output.kind === "page") {
+          const widgetCountLabel =
+            output.widgetCount !== undefined
+              ? t("pageWidgetCount", {
+                  count: isFa
+                    ? persianizeDigits(output.widgetCount)
+                    : output.widgetCount,
+                })
+              : null;
+          return (
+            <Link
+              key={`page-${output.slug}`}
+              href={`/workspace/pages/${output.slug}`}
+              className="group flex min-w-0 items-center gap-3 rounded-2xl border border-border/80 bg-card px-3.5 py-3 text-start shadow-xs transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                <RectangleStackIcon className="size-4.5" aria-hidden />
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-sm font-semibold text-foreground">
+                  {output.title}
+                </span>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                  {widgetCountLabel ? (
+                    <span className="shrink-0 tabular-nums">
+                      {widgetCountLabel}
+                    </span>
+                  ) : null}
+                  {widgetCountLabel ? (
+                    <span aria-hidden="true" className="text-border">
+                      ·
+                    </span>
+                  ) : null}
+                  <span dir="ltr" className="truncate font-mono text-[11px]">
+                    /workspace/pages/{output.slug}
+                  </span>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-primary">
+                <span className="hidden sm:inline">{t("openPageAction")}</span>
+                <TrailingChevron
+                  className="size-4 transition-transform group-hover:-translate-x-0.5 ltr:group-hover:translate-x-0.5"
+                  aria-hidden
+                />
+              </div>
+            </Link>
+          );
+        }
+
+        const matchedSource = sources.find((item) => item.id === output.id);
+        const sourceLabel = matchedSource
+          ? matchedSource.name[locale] ||
+            matchedSource.name.fa ||
+            matchedSource.name.en ||
+            output.name
+          : output.name;
+
+        return (
+          <Link
+            key={`source-${output.id}`}
+            href={`/workspace/sources/${output.id}`}
+            className="group flex min-w-0 items-center gap-3 rounded-2xl border border-border/80 bg-card px-3.5 py-3 text-start shadow-xs transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground">
+              <GlobeAltIcon className="size-4.5" aria-hidden />
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="truncate text-sm font-semibold text-foreground">
+                {sourceLabel}
+              </span>
+              <span className="truncate text-xs text-muted-foreground">
+                {t("sourceAdded")}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-primary">
+              <span className="hidden sm:inline">
+                {t("inspectSourceAction")}
+              </span>
+              <TrailingChevron
+                className="size-4 transition-transform group-hover:-translate-x-0.5 ltr:group-hover:translate-x-0.5"
+                aria-hidden
+              />
+            </div>
+          </Link>
+        );
+      })}
+    </div>
+  );
 }
 
 function PromptQuerySync({
@@ -1000,11 +1143,27 @@ export function AgenticChatView() {
                 typeof output.title === "string" && output.title.length > 0
                   ? output.title
                   : slug;
+              const widgetCount =
+                typeof output.widgetCount === "number" &&
+                Number.isInteger(output.widgetCount) &&
+                output.widgetCount >= 0
+                  ? output.widgetCount
+                  : Array.isArray(output.widgets)
+                    ? output.widgets.length
+                    : undefined;
               void refreshWorkspace();
               setCreatedOutputs((prev) =>
                 prev.some((item) => item.kind === "page" && item.slug === slug)
                   ? prev
-                  : [...prev, { kind: "page", slug, title }],
+                  : [
+                      ...prev,
+                      {
+                        kind: "page",
+                        slug,
+                        title,
+                        ...(widgetCount !== undefined ? { widgetCount } : {}),
+                      },
+                    ],
               );
             }
           }
@@ -1570,6 +1729,18 @@ export function AgenticChatView() {
     return () => clearTimeout(timer);
   }, [activeRunId, shouldStreamRun, activeRunStatus]);
   const savedTool = useMemo(() => latestSavedTool(messages), [messages]);
+  const unpersistedCreatedOutputs = useMemo(() => {
+    if (createdOutputs.length === 0) return [];
+    const persistedKeys = new Set<string>();
+    for (const msg of messages) {
+      for (const output of extractMessageOutputs(msg)) {
+        persistedKeys.add(getOutputKey(output));
+      }
+    }
+    return createdOutputs.filter(
+      (output) => !persistedKeys.has(getOutputKey(output)),
+    );
+  }, [createdOutputs, messages]);
   const isEmptyThread =
     !loadingMessages &&
     !messagesError &&
@@ -1752,11 +1923,12 @@ export function AgenticChatView() {
                 {messages.map((message) => {
                   const isUser = message.role === "user";
                   const text = extractMessageText(message);
+                  const outputs = isUser ? [] : extractMessageOutputs(message);
                   const tool =
                     !liveTool && savedTool?.messageId === message.id
                       ? savedTool.tool
                       : undefined;
-                  if (!text && !tool) return null;
+                  if (!text && !tool && outputs.length === 0) return null;
 
                   if (isUser) {
                     return (
@@ -1778,6 +1950,13 @@ export function AgenticChatView() {
                       </div>
                       <div className="min-w-0 flex-1">
                         {text ? <MarkdownMessage content={text} /> : null}
+                        {outputs.length > 0 ? (
+                          <CreatedOutputCards
+                            outputs={outputs}
+                            locale={locale}
+                            sources={workspaceSources}
+                          />
+                        ) : null}
                         {tool ? (
                           <ToolActivity
                             name={tool.toolName}
@@ -1839,46 +2018,13 @@ export function AgenticChatView() {
                   />
                 ))}
 
-                {/* Created Sources & Output Pages */}
-                {createdOutputs.length > 0 ? (
-                  <div className="flex flex-wrap gap-2 rounded-2xl border border-border/70 bg-card p-3">
-                    {createdOutputs.map((output) =>
-                      output.kind === "page" ? (
-                        <Button
-                          key={`page-${output.slug}`}
-                          asChild
-                          variant="outline"
-                          size="sm"
-                        >
-                          <Link href={`/workspace/pages/${output.slug}`}>
-                            <RectangleStackIcon
-                              className="size-4"
-                              aria-hidden
-                            />
-                            <span>
-                              {t("outputs.openPage", { title: output.title })}
-                            </span>
-                          </Link>
-                        </Button>
-                      ) : (
-                        <Button
-                          key={`source-${output.id}`}
-                          asChild
-                          variant="outline"
-                          size="sm"
-                        >
-                          <Link href={`/workspace/sources/${output.id}`}>
-                            <GlobeAltIcon className="size-4" aria-hidden />
-                            <span>
-                              {t("outputs.inspectSource", {
-                                name: output.name,
-                              })}
-                            </span>
-                          </Link>
-                        </Button>
-                      ),
-                    )}
-                  </div>
+                {/* Live Created Sources & Output Pages (until persisted on message) */}
+                {unpersistedCreatedOutputs.length > 0 ? (
+                  <CreatedOutputCards
+                    outputs={unpersistedCreatedOutputs}
+                    locale={locale}
+                    sources={workspaceSources}
+                  />
                 ) : null}
               </>
             )}

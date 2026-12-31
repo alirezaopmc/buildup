@@ -576,8 +576,11 @@
     "outputs": {
       "pageCreated": "صفحه خروجی ساخته شد",
       "openPage": "مشاهده صفحه: {title}",
+      "openPageAction": "باز کردن صفحه",
+      "pageWidgetCount": "{count} ویجت",
       "sourceAdded": "منبع اضافه شد",
-      "inspectSource": "بررسی منبع: {name}"
+      "inspectSource": "بررسی منبع: {name}",
+      "inspectSourceAction": "بررسی منبع"
     },
     "errors": {
       "title": "خطا",
