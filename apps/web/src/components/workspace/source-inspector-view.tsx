@@ -7,11 +7,6 @@ import {
   AlertTitle,
   Badge,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
   EmptyState,
   Skeleton,
   Spinner,
@@ -351,19 +346,19 @@ export function SourceInspectorView({
         </Suspense>
       ) : null}
 
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h2 className="truncate text-base font-semibold text-foreground">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+        <div className="flex min-w-0 flex-col items-start gap-0.5">
+          <h2 className="max-w-full truncate text-base font-semibold leading-snug text-foreground">
             {source.name[locale]}
           </h2>
           <p
             dir="ltr"
-            className="truncate text-start text-xs text-muted-foreground"
+            className="max-w-full truncate text-xs text-muted-foreground"
           >
             {source.baseUrl}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           <Badge variant="secondary">
             <LockIcon className="size-3" aria-hidden />
             <span>{t("readOnlyBadge")}</span>
@@ -386,59 +381,68 @@ export function SourceInspectorView({
           <TabsTrigger value="docs">{t("tabs.docs")}</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="health" className="mt-3 flex flex-col gap-3">
-          <Card size="sm">
-            <CardHeader>
-              <CardTitle>{t("healthTitle")}</CardTitle>
-              <CardDescription>{t("readOnlyNote")}</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-              <dl className="divide-y divide-border/60 text-sm">
-                <div className="flex items-center justify-between gap-4 py-2.5 first:pt-0">
-                  <dt className="text-muted-foreground">{t("statusLabel")}</dt>
-                  <dd className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                    <span
-                      aria-hidden="true"
-                      className={`size-1.5 rounded-full ${tone.dotClass}`}
-                    />
-                    <span>{statusLabel}</span>
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-4 py-2.5">
-                  <dt className="text-muted-foreground">{t("versionLabel")}</dt>
-                  <dd dir="ltr" className="font-medium text-foreground">
-                    v{source.manifestVersion}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-4 py-2.5 last:pb-0">
-                  <dt className="text-muted-foreground">{t("lastChecked")}</dt>
-                  <dd className="font-medium text-foreground tabular-nums">
-                    {source.lastSyncedAt
-                      ? formatAsOf(source.lastSyncedAt, locale)
-                      : "-"}
-                  </dd>
-                </div>
-              </dl>
+        <TabsContent value="health" className="mt-2 flex flex-col gap-3">
+          <section className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card p-4 text-card-foreground shadow-xs sm:p-5">
+            <div className="flex flex-col gap-1">
+              <h3 className="text-start text-sm font-semibold leading-snug text-foreground sm:text-[15px]">
+                {t("healthTitle")}
+              </h3>
+              <p className="text-start text-xs leading-relaxed text-muted-foreground">
+                {t("readOnlyNote")}
+              </p>
+            </div>
 
-              <Button
-                type="button"
-                variant="outline"
-                disabled={reconnecting}
-                className="w-full sm:w-auto sm:self-start"
-                onClick={() => void handleReconnect()}
-              >
-                {reconnecting ? (
-                  <Spinner className="size-4" />
-                ) : (
-                  <HistoryIcon className="size-4" aria-hidden />
-                )}
-                <span>{reconnecting ? t("reconnecting") : t("reconnect")}</span>
-              </Button>
-            </CardContent>
-          </Card>
+            <dl className="divide-y divide-border/60 text-sm">
+              <div className="flex items-center justify-between gap-4 py-2.5 first:pt-0">
+                <dt className="text-muted-foreground">{t("statusLabel")}</dt>
+                <dd className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                  <span
+                    aria-hidden="true"
+                    className={`size-1.5 shrink-0 rounded-full ${tone.dotClass}`}
+                  />
+                  <span>{statusLabel}</span>
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <dt className="text-muted-foreground">{t("versionLabel")}</dt>
+                <dd
+                  dir="ltr"
+                  className="font-medium text-foreground tabular-nums"
+                >
+                  v{source.manifestVersion}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-2.5 last:pb-0">
+                <dt className="text-muted-foreground">{t("lastChecked")}</dt>
+                <dd
+                  dir="ltr"
+                  className="font-medium text-foreground tabular-nums"
+                >
+                  {source.lastSyncedAt
+                    ? formatAsOf(source.lastSyncedAt, locale)
+                    : "-"}
+                </dd>
+              </div>
+            </dl>
+
+            <Button
+              type="button"
+              variant="outline"
+              disabled={reconnecting}
+              className="w-full sm:w-auto sm:self-start"
+              onClick={() => void handleReconnect()}
+            >
+              {reconnecting ? (
+                <Spinner className="size-4" />
+              ) : (
+                <HistoryIcon className="size-4" aria-hidden />
+              )}
+              <span>{reconnecting ? t("reconnecting") : t("reconnect")}</span>
+            </Button>
+          </section>
         </TabsContent>
 
-        <TabsContent value="sitemap" className="mt-3">
+        <TabsContent value="sitemap" className="mt-2">
           {manifest.routes.length === 0 ? (
             <EmptyState
               icon={<GlobeAltIcon className="size-6" aria-hidden />}
@@ -477,7 +481,7 @@ export function SourceInspectorView({
           )}
         </TabsContent>
 
-        <TabsContent value="capabilities" className="mt-3">
+        <TabsContent value="capabilities" className="mt-2">
           <section className="flex flex-col gap-3 rounded-2xl border border-border/70 bg-card p-4 text-card-foreground shadow-xs">
             <div className="flex flex-col gap-0.5">
               <h3 className="text-sm font-semibold text-foreground">
@@ -509,7 +513,7 @@ export function SourceInspectorView({
                   </p>
                   <span
                     dir="ltr"
-                    className="self-start text-start font-mono text-[11px] text-muted-foreground"
+                    className="self-start font-mono text-[11px] text-muted-foreground"
                   >
                     {cap.capabilityId}
                   </span>
@@ -519,7 +523,7 @@ export function SourceInspectorView({
           </section>
         </TabsContent>
 
-        <TabsContent value="docs" className="mt-3 flex flex-col gap-3">
+        <TabsContent value="docs" className="mt-2 flex flex-col gap-3">
           {manifest.docs.length === 0 ? (
             <EmptyState
               icon={
@@ -554,7 +558,7 @@ export function SourceInspectorView({
                   {activeDocTopic ? (
                     <span
                       dir="ltr"
-                      className="text-start font-mono text-[11px] text-muted-foreground"
+                      className="self-start font-mono text-[11px] text-muted-foreground"
                     >
                       {activeDocTopic}
                     </span>

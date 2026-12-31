@@ -11,28 +11,20 @@ import {
   AlertDescription,
   AlertTitle,
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
   Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Skeleton,
   Spinner,
 } from "@manovaspace/ui";
+import { PickerTrigger, ResponsiveSheet } from "@manovaspace/ui/experimental";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChevronDownIcon,
   ExternalLinkIcon,
+  HomeIcon,
   LockIcon,
   PlusIcon,
+  RectangleStackIcon,
   XMarkIcon,
 } from "@manovaspace/ui/icons";
 import { useLocale, useTranslations } from "next-intl";
@@ -50,6 +42,7 @@ import { WidgetRenderer } from "@/components/widgets";
 import { Link } from "@/i18n/navigation";
 import { ApiError, apiClient } from "@/lib/api-client";
 
+import { PagePickerSheet } from "./page-picker-sheet";
 import { useWorkspace } from "./workspace-context";
 
 interface ChatEntry {
@@ -193,10 +186,13 @@ export function CopilotPanel({
   const [pinnedIds, setPinnedIds] = useState<Record<string, boolean>>({});
   const [pinTarget, setPinTarget] = useState<WidgetSpec | null>(null);
   const [selectedPageId, setSelectedPageId] = useState<string>("");
+  const [pagePickerOpen, setPagePickerOpen] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const pinHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const pageTriggerRef = useRef<HTMLButtonElement | null>(null);
   const skipLoadThreadRef = useRef<string | null>(null);
   const loadRequestRef = useRef(0);
 
@@ -437,6 +433,16 @@ export function CopilotPanel({
   const headerHeading = isPage
     ? (threadTitle ?? (hasConversation ? t("title") : t("newConversation")))
     : t("title");
+
+  const selectedPage = pages.find((page) => page.id === selectedPageId) ?? null;
+  const SelectedPageIcon = selectedPage?.isDefault
+    ? HomeIcon
+    : RectangleStackIcon;
+
+  function closePinModal() {
+    setPagePickerOpen(false);
+    setPinTarget(null);
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -705,37 +711,28 @@ export function CopilotPanel({
         </form>
       </div>
 
-      <Dialog
+      <ResponsiveSheet
         open={Boolean(pinTarget)}
         onOpenChange={(open) => {
-          if (!open) setPinTarget(null);
+          if (!open) closePinModal();
         }}
-      >
-        <DialogContent closeLabel={tCommon("close")}>
-          <DialogHeader>
-            <DialogTitle>{t("pinDialogTitle")}</DialogTitle>
-            <DialogDescription>{t("pinDialogDescription")}</DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-2 py-2">
-            <Label htmlFor="copilot-pin-page">{t("selectPage")}</Label>
-            <Select value={selectedPageId} onValueChange={setSelectedPageId}>
-              <SelectTrigger id="copilot-pin-page" className="w-full">
-                <SelectValue placeholder={t("selectPage")} />
-              </SelectTrigger>
-              <SelectContent>
-                {pages.map((page) => (
-                  <SelectItem key={page.id} value={page.id}>
-                    {page.title}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <DialogFooter>
+        presentation="modal"
+        title={t("pinDialogTitle")}
+        description={t("pinDialogDescription")}
+        closeLabel={tCommon("close")}
+        headingRef={pinHeadingRef}
+        className="sm:max-w-md"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          pinHeadingRef.current?.focus();
+        }}
+        footer={
+          <div className="flex flex-col-reverse gap-2 px-1 sm:flex-row sm:justify-end">
             <Button
               type="button"
               variant="outline"
-              onClick={() => setPinTarget(null)}
+              onClick={closePinModal}
+              disabled={pinBusy}
             >
               {t("cancel")}
             </Button>
@@ -750,9 +747,33 @@ export function CopilotPanel({
             >
               {pinBusy ? t("sending") : t("confirmPin")}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </div>
+        }
+      >
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="copilot-pin-page">{t("selectPage")}</Label>
+          <PickerTrigger
+            ref={pageTriggerRef}
+            id="copilot-pin-page"
+            size="touch"
+            icon={<SelectedPageIcon className="size-3.5" aria-hidden />}
+            label={selectedPage?.title}
+            placeholder={t("selectPage")}
+            changeLabel={t("changePage")}
+            onClick={() => setPagePickerOpen(true)}
+            className="w-full"
+          />
+        </div>
+      </ResponsiveSheet>
+
+      <PagePickerSheet
+        open={pagePickerOpen}
+        onOpenChange={setPagePickerOpen}
+        pages={pages}
+        selectedPageId={selectedPageId}
+        onSelect={setSelectedPageId}
+        returnFocus={pageTriggerRef}
+      />
     </div>
   );
 }
