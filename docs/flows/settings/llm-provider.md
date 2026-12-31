@@ -3,7 +3,7 @@ id: UF-F-buildup.settings.001
 module: settings
 personas: [business-manager]
 devices: [phone, desktop]
-routes: ["/workspace", "/en/workspace"]
+routes: ["/workspace/settings", "/en/workspace/settings", "/workspace", "/en/workspace"]
 permissions: []
 entitlement: none
 status: approved
@@ -17,9 +17,9 @@ As a business manager, I want to configure my own OpenAI-compatible LLM provider
 
 ## Entry points
 
-- Desktop sidebar footer account dropdown menu → **LLM Settings** / **تنظیمات مدل زبانی (LLM)**.
-- Tablet (`640px`–`1023px`) workspace header settings icon button.
-- Mobile (`< 640px`) header overflow menu (`...`) → **LLM Settings** / **تنظیمات مدل زبانی (LLM)**.
+- Dedicated settings page: **Settings** / **تنظیمات** in the workspace navigation rail and mobile drawer (`/workspace/settings`, `/en/workspace/settings`).
+- Desktop sidebar footer button → **LLM Settings** / **تنظیمات مدل زبانی (LLM)** (opens quick dialog).
+- Tablet (`640px`–`1023px`) and Mobile (`< 640px`) navigation drawer → **Settings** or **LLM Settings**.
 
 ## Steps
 

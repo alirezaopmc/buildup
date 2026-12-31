@@ -29,8 +29,10 @@ import {
   BoltIcon,
   ChatBubbleLeftIcon,
   ComputerDesktopIcon,
+  GlobeAltIcon,
   InformationCircleIcon,
   PlusIcon,
+  RectangleStackIcon,
   TrashIcon,
   XMarkIcon,
 } from "@manovaspace/ui/icons";
@@ -45,6 +47,8 @@ import {
   useState,
 } from "react";
 
+import { useWorkspace } from "@/components/workspace/workspace-context";
+import { Link } from "@/i18n/navigation";
 import {
   cancelRun,
   createConversation,
@@ -52,6 +56,7 @@ import {
   getBrowserSession,
   getRunDetail,
   getRunEventsUrl,
+  listConversationBrowserSessions,
   listConversationMessages,
   listConversations,
   listRunInterrupts,
@@ -66,6 +71,10 @@ interface LiveToolActivity {
   name: string;
   status: "running" | "completed" | "failed";
 }
+
+type CreatedOutputItem =
+  | { kind: "page"; title: string; slug: string }
+  | { kind: "source"; id: string; name: string };
 
 const ACTIVE_STATUS_SET = new Set<AgentRunStatus>(ACTIVE_AGENT_RUN_STATUSES);
 
@@ -120,6 +129,7 @@ function findLatestBrowserSessionId(messages: Message[]): string | null {
 
 export function AgenticChatView() {
   const t = useTranslations("assistant");
+  const { refreshWorkspace } = useWorkspace();
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -140,6 +150,8 @@ export function AgenticChatView() {
     "idle" | "connecting" | "streaming" | "reconnecting" | "error"
   >("idle");
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [streamNonce, setStreamNonce] = useState(0);
+  const [createdOutputs, setCreatedOutputs] = useState<CreatedOutputItem[]>([]);
 
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browserSession, setBrowserSession] = useState<BrowserSession | null>(
@@ -158,6 +170,9 @@ export function AgenticChatView() {
   const activeRunIdRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const conversationsRef = useRef<Conversation[]>([]);
+  const streamStateRef = useRef<
+    "idle" | "connecting" | "streaming" | "reconnecting" | "error"
+  >("idle");
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -171,6 +186,10 @@ export function AgenticChatView() {
   useEffect(() => {
     activeRunIdRef.current = activeRun?.id ?? null;
   }, [activeRun?.id]);
+
+  useEffect(() => {
+    streamStateRef.current = streamState;
+  }, [streamState]);
 
   const loadConversationsList = useCallback(
     async (preferredId?: string) => {
@@ -211,17 +230,6 @@ export function AgenticChatView() {
     return data;
   }, []);
 
-  const refreshInterrupts = useCallback(async (runId: string) => {
-    try {
-      const list = await listRunInterrupts(runId);
-      if (activeRunIdRef.current === runId) {
-        setInterrupts(list);
-      }
-    } catch {
-      // Transient refresh failures are handled by explicit run load/SSE state.
-    }
-  }, []);
-
   const syncBrowserSession = useCallback(async (sessionId: string) => {
     try {
       const session = await getBrowserSession(sessionId);
@@ -235,6 +243,28 @@ export function AgenticChatView() {
     }
   }, []);
 
+  const refreshInterrupts = useCallback(
+    async (runId: string) => {
+      try {
+        const list = await listRunInterrupts(runId);
+        if (activeRunIdRef.current === runId) {
+          setInterrupts(list);
+          for (const interrupt of list) {
+            if (interrupt.status === "pending" && interrupt.browserSessionId) {
+              void syncBrowserSession(interrupt.browserSessionId);
+              if (interrupt.type === "browser_takeover") {
+                setBrowserOpen(true);
+              }
+            }
+          }
+        }
+      } catch {
+        // Transient refresh failures are handled by explicit run load/SSE state.
+      }
+    },
+    [syncBrowserSession],
+  );
+
   // Load selected conversation's messages, active run, interrupts, and latest browser ref.
   useEffect(() => {
     if (!selectedId) {
@@ -244,6 +274,7 @@ export function AgenticChatView() {
       setStreamingText("");
       setLiveTools([]);
       setBrowserSession(null);
+      setCreatedOutputs([]);
       setStreamState("idle");
       setStreamError(null);
       seenSequencesRef.current = new Set();
@@ -260,19 +291,29 @@ export function AgenticChatView() {
     setInterrupts([]);
     setActiveRun(null);
     setBrowserSession(null);
+    setCreatedOutputs([]);
     setStreamError(null);
     seenSequencesRef.current = new Set();
     lastSequenceRef.current = 0;
 
     void (async () => {
       try {
-        const msgs = await listConversationMessages(selectedId);
+        const [msgs, sessions] = await Promise.all([
+          listConversationMessages(selectedId),
+          listConversationBrowserSessions(selectedId).catch(
+            () => [] as BrowserSession[],
+          ),
+        ]);
         if (cancelled) return;
         setMessages(msgs);
 
-        const lastBrowserId = findLatestBrowserSessionId(msgs);
-        if (lastBrowserId) {
-          void syncBrowserSession(lastBrowserId);
+        if (sessions.length > 0 && sessions[0]) {
+          setBrowserSession(sessions[0]);
+        } else {
+          const lastBrowserId = findLatestBrowserSessionId(msgs);
+          if (lastBrowserId) {
+            void syncBrowserSession(lastBrowserId);
+          }
         }
 
         const conv = conversationsRef.current.find(
@@ -327,6 +368,8 @@ export function AgenticChatView() {
 
   // Connect durable SSE stream with cookie auth, sequence deduplication, and reconnect.
   useEffect(() => {
+    // Re-run stream connection when an interrupt response triggers a manual reconnect.
+    void streamNonce;
     if (!activeRunId || !shouldStreamRun) {
       setStreamState("idle");
       return;
@@ -413,6 +456,67 @@ export function AgenticChatView() {
                 : item,
             );
           });
+
+          if (!failed && resultObj) {
+            const output =
+              resultObj.output && typeof resultObj.output === "object"
+                ? (resultObj.output as Record<string, unknown>)
+                : null;
+            if (
+              toolName === "browser.open" &&
+              typeof output?.sessionId === "string"
+            ) {
+              void syncBrowserSession(output.sessionId);
+              setBrowserOpen(true);
+            }
+            if (
+              toolName === "workspace.add_source" &&
+              output?.source &&
+              typeof output.source === "object"
+            ) {
+              const src = output.source as Record<string, unknown>;
+              if (typeof src.id === "string" && src.id.length > 0) {
+                const nameObj =
+                  src.name && typeof src.name === "object"
+                    ? (src.name as Record<string, unknown>)
+                    : null;
+                const label =
+                  typeof nameObj?.en === "string"
+                    ? nameObj.en
+                    : typeof nameObj?.fa === "string"
+                      ? nameObj.fa
+                      : src.id;
+                void refreshWorkspace();
+                setCreatedOutputs((prev) =>
+                  prev.some(
+                    (item) => item.kind === "source" && item.id === src.id,
+                  )
+                    ? prev
+                    : [
+                        ...prev,
+                        { kind: "source", id: src.id as string, name: label },
+                      ],
+                );
+              }
+            }
+            if (
+              toolName === "workspace.create_output_page" &&
+              typeof output?.slug === "string" &&
+              output.slug.length > 0
+            ) {
+              const slug = output.slug;
+              const title =
+                typeof output.title === "string" && output.title.length > 0
+                  ? output.title
+                  : slug;
+              void refreshWorkspace();
+              setCreatedOutputs((prev) =>
+                prev.some((item) => item.kind === "page" && item.slug === slug)
+                  ? prev
+                  : [...prev, { kind: "page", slug, title }],
+              );
+            }
+          }
           break;
         }
 
@@ -423,6 +527,14 @@ export function AgenticChatView() {
               ? { ...prev, status: "completed" }
               : prev,
           );
+          setConversations((prev) =>
+            prev.map((item) =>
+              item.activeRunId === envelope.runId
+                ? { ...item, activeRunId: null }
+                : item,
+            ),
+          );
+          void refreshWorkspace();
           if (selectedIdRef.current) {
             void refreshMessages(selectedIdRef.current).then(() => {
               if (!cancelled) setStreamingText("");
@@ -449,6 +561,13 @@ export function AgenticChatView() {
                 }
               : prev,
           );
+          setConversations((prev) =>
+            prev.map((item) =>
+              item.activeRunId === envelope.runId
+                ? { ...item, activeRunId: null }
+                : item,
+            ),
+          );
           setStreamError(envelope.message ?? t("errors.runFailed"));
           if (selectedIdRef.current) {
             void refreshMessages(selectedIdRef.current);
@@ -464,6 +583,13 @@ export function AgenticChatView() {
             eventName === "interrupt.cancelled" ||
             eventName === "run.paused"
           ) {
+            if (
+              eventName === "interrupt.created" &&
+              envelope.value &&
+              typeof envelope.value.browserSessionId === "string"
+            ) {
+              void syncBrowserSession(envelope.value.browserSessionId);
+            }
             void refreshInterrupts(envelope.runId);
             void getRunDetail(envelope.runId)
               .then((detail) => {
@@ -610,8 +736,10 @@ export function AgenticChatView() {
   }, [
     activeRunId,
     shouldStreamRun,
+    streamNonce,
     refreshMessages,
     refreshInterrupts,
+    refreshWorkspace,
     syncBrowserSession,
     t,
   ]);
@@ -674,6 +802,7 @@ export function AgenticChatView() {
     setStreamingText("");
     setLiveTools([]);
     setInterrupts([]);
+    setCreatedOutputs([]);
     seenSequencesRef.current = new Set();
     lastSequenceRef.current = 0;
 
@@ -729,6 +858,11 @@ export function AgenticChatView() {
     try {
       const res = await cancelRun(activeRun.id);
       setActiveRun((prev) => (prev ? { ...prev, status: res.status } : prev));
+      setConversations((prev) =>
+        prev.map((item) =>
+          item.id === selectedId ? { ...item, activeRunId: null } : item,
+        ),
+      );
       toast({ title: t("run.cancelledToast") });
     } catch (err) {
       setActionError(
@@ -744,6 +878,12 @@ export function AgenticChatView() {
       setInterrupts((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item)),
       );
+      if (
+        streamStateRef.current === "error" ||
+        streamStateRef.current === "idle"
+      ) {
+        setStreamNonce((prev) => prev + 1);
+      }
       if (activeRunIdRef.current) {
         const currentRunId = activeRunIdRef.current;
         void getRunDetail(currentRunId)
@@ -1119,6 +1259,48 @@ export function AgenticChatView() {
                       onUpdated={handleInterruptUpdated}
                     />
                   ))}
+
+                  {/* Created Sources & Output Pages */}
+                  {createdOutputs.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {createdOutputs.map((output) =>
+                        output.kind === "page" ? (
+                          <Button
+                            key={`page-${output.slug}`}
+                            asChild
+                            variant="outline"
+                            size="sm"
+                          >
+                            <Link href={`/workspace/pages/${output.slug}`}>
+                              <RectangleStackIcon
+                                className="size-4"
+                                aria-hidden
+                              />
+                              <span>
+                                {t("outputs.openPage", { title: output.title })}
+                              </span>
+                            </Link>
+                          </Button>
+                        ) : (
+                          <Button
+                            key={`source-${output.id}`}
+                            asChild
+                            variant="outline"
+                            size="sm"
+                          >
+                            <Link href={`/workspace/sources/${output.id}`}>
+                              <GlobeAltIcon className="size-4" aria-hidden />
+                              <span>
+                                {t("outputs.inspectSource", {
+                                  name: output.name,
+                                })}
+                              </span>
+                            </Link>
+                          </Button>
+                        ),
+                      )}
+                    </div>
+                  ) : null}
 
                   <div ref={messagesEndRef} />
                 </div>

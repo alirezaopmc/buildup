@@ -36,6 +36,7 @@ import {
   LockIcon,
   PlusIcon,
   RectangleStackIcon,
+  SlidersIcon,
 } from "@manovaspace/ui/icons";
 import { useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
@@ -58,6 +59,7 @@ import { Link, usePathname, useRouter } from "@/i18n/navigation";
 
 import { CopilotPanel } from "./copilot-panel";
 import { LlmSettingsDialog } from "./llm-settings-dialog";
+import { McpSettingsDialog } from "./mcp-settings-dialog";
 import {
   isSourceInspectorTab,
   type SourceInspectorTab,
@@ -111,12 +113,13 @@ function WorkspaceNavItems({
   activeSourceTab: SourceInspectorTab;
   onNavigate?: () => void;
 }) {
+  const locale = useLocale() as Locale;
   const tWs = useTranslations("workspace");
   const tPages = useTranslations("pages");
   const tSources = useTranslations("sources");
   const tCopilot = useTranslations("copilot");
   const tAssistant = useTranslations("assistant");
-  const { pages, threads, setCreatePageOpen } = useWorkspace();
+  const { pages, sources, threads, setCreatePageOpen } = useWorkspace();
 
   const isOverview = pathname === "/workspace";
   const isPagesRoute =
@@ -156,6 +159,15 @@ function WorkspaceNavItems({
 
   const sourceSubItems = useMemo(
     () => [
+      ...(sources.length > 1
+        ? sources.map((src) => ({
+            key: `src-${src.id}`,
+            href: `/workspace/sources/${src.id}`,
+            label: src.name[locale],
+            active: pathname === `/workspace/sources/${src.id}`,
+            icon: GlobeAltIcon,
+          }))
+        : []),
       {
         key: "health",
         href: `/workspace/sources/${sourceId}?tab=health`,
@@ -185,7 +197,15 @@ function WorkspaceNavItems({
         icon: ClipboardDocumentListIcon,
       },
     ],
-    [activeSourceTab, isSourceRoute, sourceId, tSources],
+    [
+      activeSourceTab,
+      isSourceRoute,
+      locale,
+      pathname,
+      sourceId,
+      sources,
+      tSources,
+    ],
   );
 
   const assistantSubItems = useMemo(
@@ -269,6 +289,14 @@ function WorkspaceNavItems({
         items={assistantSubItems}
         onNavigate={onNavigate}
       />
+
+      <NavMenuLink
+        href="/workspace/settings"
+        label={tWs("tabs.settings")}
+        icon={Cog6ToothIcon}
+        active={pathname.startsWith("/workspace/settings")}
+        onNavigate={onNavigate}
+      />
     </nav>
   );
 }
@@ -277,13 +305,16 @@ function WorkspaceNavFooter({
   locale,
   onNavigate,
   onOpenLlmSettings,
+  onOpenMcpSettings,
 }: {
   locale: Locale;
   onNavigate?: () => void;
   onOpenLlmSettings: () => void;
+  onOpenMcpSettings: () => void;
 }) {
   const tWs = useTranslations("workspace");
   const tLlm = useTranslations("llmSettings");
+  const tMcp = useTranslations("mcpSettings");
   const { user, handleLogout } = useWorkspace();
 
   return (
@@ -324,6 +355,19 @@ function WorkspaceNavFooter({
           className="w-full justify-start"
           onClick={() => {
             onNavigate?.();
+            onOpenMcpSettings();
+          }}
+        >
+          <SlidersIcon className="size-4" aria-hidden />
+          <span>{tMcp("menuItem")}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="w-full justify-start"
+          onClick={() => {
+            onNavigate?.();
             void handleLogout();
           }}
         >
@@ -344,6 +388,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const tSources = useTranslations("sources");
   const tCopilot = useTranslations("copilot");
   const tAssistant = useTranslations("assistant");
+  const tSettings = useTranslations("settingsPage");
   const tCommon = useTranslations("common");
   const pathname = usePathname();
   const router = useRouter();
@@ -352,6 +397,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     user,
     loading,
     error,
+    sources,
     activeSource,
     pages,
     copilotOpen,
@@ -371,6 +417,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const [creating, setCreating] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
   const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
+  const [mcpSettingsOpen, setMcpSettingsOpen] = useState(false);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1024px)");
@@ -380,10 +427,20 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener("change", sync);
   }, []);
 
-  const sourceId = activeSource?.id ?? "fryto-prod";
+  const currentSource = useMemo(() => {
+    const match = pathname.match(/^\/workspace\/sources\/([^/]+)/);
+    if (match?.[1]) {
+      const id = decodeURIComponent(match[1]);
+      return sources.find((src) => src.id === id) ?? activeSource;
+    }
+    return activeSource;
+  }, [activeSource, pathname, sources]);
+
+  const sourceId = currentSource?.id ?? "fryto-prod";
   const isAgentRoute = pathname.startsWith("/workspace/agent");
-  const isAssistantRoute =
-    pathname.startsWith("/workspace/assistant") || isAgentRoute;
+  const isSettingsRoute = pathname.startsWith("/workspace/settings");
+  const isCopilotFullBleed = pathname.startsWith("/workspace/assistant");
+  const isAssistantRoute = isCopilotFullBleed || isAgentRoute;
 
   const handlePanelThreadChange = useCallback(
     (nextThreadId: string | null) => {
@@ -405,12 +462,12 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
   const shortSourceName = useMemo(() => {
     const raw =
-      activeSource?.name[locale] ?? (locale === "fa" ? "فرایتو" : "Fryto");
+      currentSource?.name[locale] ?? (locale === "fa" ? "فرایتو" : "Fryto");
     return raw.split(/\s*[—–-]\s*/)[0]?.trim() || raw;
-  }, [activeSource?.name, locale]);
+  }, [currentSource?.name, locale]);
 
   const statusTone = useMemo(() => {
-    const status = activeSource?.status ?? "snapshot_fallback";
+    const status = currentSource?.status ?? "snapshot_fallback";
     if (status === "live") {
       return {
         label: tWs("sourceStatus.live"),
@@ -427,7 +484,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       label: tWs("sourceStatus.snapshot"),
       dotClass: "bg-status-warning",
     };
-  }, [activeSource?.status, tWs]);
+  }, [currentSource?.status, tWs]);
 
   const activeTabId = useMemo(() => {
     if (isAssistantRoute) return "assistant";
@@ -486,6 +543,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   }
 
   const pageHeaderTitle = useMemo(() => {
+    if (isSettingsRoute) return tSettings("title");
     if (isAgentRoute) return tAssistant("title");
     if (isAssistantRoute) return tCopilot("title");
     if (pathname.startsWith("/workspace/sources")) return tSources("title");
@@ -500,11 +558,13 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   }, [
     isAgentRoute,
     isAssistantRoute,
+    isSettingsRoute,
     pages,
     pathname,
     tAssistant,
     tCopilot,
     tPages,
+    tSettings,
     tSources,
     tWs,
   ]);
@@ -542,6 +602,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             <WorkspaceNavFooter
               locale={locale}
               onOpenLlmSettings={() => setLlmSettingsOpen(true)}
+              onOpenMcpSettings={() => setMcpSettingsOpen(true)}
             />
           }
         >
@@ -591,7 +652,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {!isAssistantRoute ? (
+            {!isAssistantRoute && !isSettingsRoute ? (
               <Button
                 type="button"
                 variant={copilotOpen ? "secondary" : "outline"}
@@ -609,16 +670,18 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         <div className="flex min-w-0 flex-1">
           <main
             className={
-              isAssistantRoute
+              isCopilotFullBleed
                 ? "min-w-0 flex-1 overflow-hidden p-0"
                 : "min-w-0 flex-1 px-3.5 py-3 pb-24 sm:px-6 sm:py-5 lg:pb-8"
             }
           >
             <div
               className={
-                isAssistantRoute
+                isCopilotFullBleed
                   ? "h-[calc(100dvh-7rem-env(safe-area-inset-bottom,0px))] w-full lg:h-[calc(100dvh-3.5rem)]"
-                  : "mx-auto w-full max-w-6xl"
+                  : isAgentRoute
+                    ? "mx-auto w-full max-w-7xl"
+                    : "mx-auto w-full max-w-6xl"
               }
             >
               {!error && (loading || !user) ? (
@@ -631,8 +694,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             </div>
           </main>
 
-          {/* Desktop docked Copilot side panel (hidden on dedicated /workspace/assistant routes) */}
-          {copilotOpen && isDesktop && !isAssistantRoute ? (
+          {/* Desktop docked Copilot side panel (hidden on dedicated /workspace/assistant and /workspace/settings routes) */}
+          {copilotOpen && isDesktop && !isAssistantRoute && !isSettingsRoute ? (
             <aside className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-[380px] shrink-0 border-s border-border lg:flex lg:flex-col">
               <CopilotPanel
                 variant="panel"
@@ -677,6 +740,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               locale={locale}
               onNavigate={closeMenu}
               onOpenLlmSettings={() => setLlmSettingsOpen(true)}
+              onOpenMcpSettings={() => setMcpSettingsOpen(true)}
             />
           </SheetFooter>
         </SheetContent>
@@ -725,6 +789,12 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       <LlmSettingsDialog
         open={llmSettingsOpen}
         onOpenChange={setLlmSettingsOpen}
+      />
+
+      {/* MCP Servers Dialog */}
+      <McpSettingsDialog
+        open={mcpSettingsOpen}
+        onOpenChange={setMcpSettingsOpen}
       />
 
       {/* Create Page Dialog */}

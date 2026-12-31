@@ -92,7 +92,8 @@
       "overview": "Overview",
       "pages": "Pages",
       "assistant": "Assistant",
-      "source": "Source"
+      "source": "Source",
+      "settings": "Settings"
     },
     "sourceStatus": {
       "live": "Live",
@@ -498,6 +499,12 @@
         "error": "Error"
       }
     },
+    "outputs": {
+      "pageCreated": "Output page created",
+      "openPage": "Open page: {title}",
+      "sourceAdded": "Source added",
+      "inspectSource": "Inspect source: {name}"
+    },
     "errors": {
       "title": "Error",
       "streamTitle": "Live stream error",
@@ -510,5 +517,59 @@
       "runFailed": "Agent run failed.",
       "streamDisconnected": "Live event stream disconnected."
     }
+  },
+  "mcpSettings": {
+    "menuItem": "MCP Servers",
+    "title": "MCP Servers",
+    "description": "Register and connect your per-user MCP servers so the agent can discover and run permitted tools.",
+    "addServer": "Add server",
+    "cancel": "Cancel",
+    "save": "Save server",
+    "saving": "Saving...",
+    "loading": "Loading MCP servers...",
+    "retry": "Retry",
+    "errorTitle": "MCP error",
+    "loadError": "Failed to load MCP servers.",
+    "requiredFieldsError": "Name, slug, and URL are required.",
+    "createError": "Failed to register MCP server.",
+    "connectError": "Failed to connect to MCP server.",
+    "disconnectError": "Failed to disconnect MCP server.",
+    "deleteError": "Failed to delete MCP server.",
+    "emptyTitle": "No MCP servers yet",
+    "emptyDescription": "Add a streamable HTTP MCP server to extend your agent with external tools.",
+    "nameLabel": "Display name",
+    "namePlaceholder": "Docs MCP",
+    "slugLabel": "Slug",
+    "urlLabel": "Server URL",
+    "allowedToolsLabel": "Allowed tools (optional, comma-separated)",
+    "tokenPlaceholder": "Optional Bearer token",
+    "tokenHint": "Token saved ({hint})",
+    "noCredentialHint": "No auth token saved",
+    "toolsCount": "{count} tools discovered:",
+    "connect": "Connect",
+    "disconnect": "Disconnect",
+    "delete": "Delete server",
+    "createdToast": "MCP server registered.",
+    "connectedToast": "MCP server connected.",
+    "disconnectedToast": "MCP server disconnected.",
+    "deletedToast": "MCP server deleted.",
+    "statuses": {
+      "connected": "Connected",
+      "disconnected": "Disconnected",
+      "error": "Error"
+    }
+  },
+  "settingsPage": {
+    "title": "Agent Settings",
+    "subtitle": "Configure your personal OpenAI-compatible API endpoint, key, model, and MCP servers.",
+    "accountTitle": "Account",
+    "accountDescription": "LLM provider settings and MCP connections are isolated per user.",
+    "usernameLabel": "Username",
+    "emailLabel": "Email",
+    "notConfiguredBadge": "Not configured",
+    "mcpCardTitle": "MCP Servers & Agent",
+    "mcpCardDescription": "Manage external MCP tools available to your agent or jump into a live session.",
+    "manageMcp": "Manage MCP Servers",
+    "openAgent": "Open Agentic Assistant"
   }
 }

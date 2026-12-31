@@ -30,7 +30,18 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { and, asc, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  lt,
+  ne,
+  notInArray,
+  sql,
+} from "drizzle-orm";
 import { SignJWT } from "jose";
 import { z } from "zod";
 
@@ -514,6 +525,47 @@ export class SessionManagerService {
       sessionId,
     );
     return toBrowserSession(session, lease);
+  }
+
+  async listConversationSessions(
+    userId: string,
+    conversationId: string,
+  ): Promise<BrowserSession[]> {
+    const [conversation] = await this.dbService.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.id, conversationId),
+          eq(conversations.userId, userId),
+        ),
+      )
+      .limit(1);
+
+    if (!conversation) {
+      throw new NotFoundException("Conversation not found");
+    }
+
+    const rows = await this.dbService.db
+      .select({
+        session: browserSessions,
+        lease: browserControlLeases,
+      })
+      .from(browserSessions)
+      .leftJoin(
+        browserControlLeases,
+        eq(browserControlLeases.sessionId, browserSessions.id),
+      )
+      .where(
+        and(
+          eq(browserSessions.userId, userId),
+          eq(browserSessions.conversationId, conversationId),
+          ne(browserSessions.status, "closed"),
+        ),
+      )
+      .orderBy(desc(browserSessions.updatedAt));
+
+    return rows.map((row) => toBrowserSession(row.session, row.lease));
   }
 
   async issueViewerTicket(
