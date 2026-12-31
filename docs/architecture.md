@@ -10,9 +10,9 @@ last_updated: 2026-12-31
 
 Buildup is a **read-only business insight and generative dashboard platform** that connects to external business web applications, models each application's pages, data capabilities, and domain rules inside a deterministic **Domain Pack**, and lets managers customize multi-page visual dashboards through natural-language prompts (primary demo locale: Persian `fa`, RTL; secondary locale: English `en`, LTR).
 
-> **Hard safety boundary:** Buildup performs **read-only operations only** against target applications. Mutating actions (create, edit, approve, delete, submit) are architecturally blocked across adapters, tools, and UI.
+> **Action policy update (ADR-004):** The original hard read-only boundary below is superseded for interactive agentic workflows by a **tiered action policy** (safe read/navigation/login by default, server-verified explicit user approval for sensitive/side-effecting actions, and SSRF/egress isolation). See [Section 10](#10-agentic-platform-expansion-adr-004--adr-007) for the current multi-worker architecture.
 
-Related specs: [PRODUCT.md](../PRODUCT.md) · [PRD](product/prd.md) · [ADR-002](decisions/002-monorepo-with-nestjs.md) · [ADR-003](decisions/003-domain-pack-and-generative-ui-architecture.md) · [Information Architecture](product/information-architecture.md) · [State Machines](product/state-machines.md)
+Related specs: [PRODUCT.md](../PRODUCT.md) · [PRD](product/prd.md) · [ADR-002](decisions/002-monorepo-with-nestjs.md) · [ADR-003](decisions/003-domain-pack-and-generative-ui-architecture.md) · [ADR-004](decisions/004-agentic-orchestration-and-tiered-action-policy.md) · [ADR-005](decisions/005-browser-isolation-control-leases-and-streaming-gateway.md) · [ADR-006](decisions/006-ag-ui-event-streaming-and-replay.md) · [ADR-007](decisions/007-zero-llm-secret-handling-and-interrupt-protocol.md) · [Information Architecture](product/information-architecture.md) · [State Machines](product/state-machines.md)
 
 ---
 
@@ -353,3 +353,50 @@ sequenceDiagram
 | `OQ-sources.1` | Fryto has no dedicated read-only API (`DEC-sources.2`); wire live SPA endpoints alongside snapshot-backed adapter | Capture Fetch/XHR when ready |
 | `OQ-llm.1` | **Resolved** (`DEC-llm.2`): default `gpt-6-luna` on AvalAI (`gpt-5.4-mini` upgrade swap); support `OPENAI_*` with fallback to `API_KEY`/`BASE_URL`/`MODEL` | Override via `.env` as needed |
 | `OQ-brand.1` | Final brand seed color & logo/copy polish | Optional for hackathon |
+
+---
+
+## 10. Agentic Platform Expansion (ADR-004 – ADR-007)
+
+Buildup extends the Domain Pack / `WidgetSpec` foundation into an interruptible agentic platform with MCP/tool access and persistent browser sessions supporting autonomous control and live user takeover.
+
+```mermaid
+flowchart LR
+    U["User (apps/web)"] <-->|"HTTP + AG-UI SSE (replay)"| API["apps/api (NestJS 12)"]
+    U <-->|"WebSocket ticket + leaseVersion"| GW["apps/browser-gateway"]
+    API --> PG["PostgreSQL 17 (source of truth + LangGraph checkpoints)"]
+    API --> Q["Redis 7 + BullMQ"]
+    API --> S3["S3 / MinIO (artifacts)"]
+    Q --> AW["apps/agent-worker (LangGraph.js + MCP)"]
+    AW --> PG
+    AW -->|"Internal service auth"| API
+    Q --> BW["apps/browser-worker (Playwright / Chromium)"]
+    BW --> S3
+    GW <-->|"Internal control/frames"| BW
+```
+
+### Target Process Topology
+
+| Process | Role | Hard Boundary |
+| --- | --- | --- |
+| `apps/api` | Auth, conversations, runs, interrupts, outbox, SSE replay, viewer tickets, internal worker APIs | Never launches Playwright |
+| `apps/agent-worker` | LangGraph.js execution, PostgreSQL checkpointer, tool registry, MCP client, run execution leases | Never owns browser processes |
+| `apps/browser-worker` | Isolated Playwright/Chromium contexts, serialized commands, SSRF guardrails, artifacts, heartbeat/recovery | Never makes LLM decisions |
+| `apps/browser-gateway` | Authenticated WebSocket frame + input streaming (WebRTC-ready interface) | Never exposes raw CDP or worker credentials |
+
+### Supporting Infrastructure (Local Dev via Docker Compose)
+
+- **PostgreSQL 17:** Primary source of truth (`users`, `refresh_tokens`, `conversations`, `messages`, `agent_runs`, `agent_interrupts`, `tool_executions`, `browser_*`, `agent_events`, `outbox_events`, `mcp_*`, plus LangGraph checkpointer tables).
+- **Redis 7 + BullMQ:** Background run/resume and browser job scheduling paired with PostgreSQL `outbox_events`.
+- **MinIO (S3-compatible):** Local artifact storage for screenshots, downloads, and recordings via signed expiring URLs (`S3_*` env vars).
+- **Secret Handling (`SecretCipher`):** Dedicated `POST /api/interrupts/:id/secret-response` with AES-256-GCM envelope encryption (`SECRETS_ENCRYPTION_KEY`) and direct delivery to `apps/browser-worker`. Secrets never enter LLM prompts, checkpoints, events, or logs.
+
+### Implementation Phases
+
+1. **Phase 0:** ADRs 004–007, architecture update, Redis 7 + MinIO Docker Compose and `.env` setup.
+2. **Phase 1:** Agent foundation (LangGraph.js + Postgres checkpointer, `agent_runs`, `tool_executions`, `agent_events`, `outbox_events`, `apps/agent-worker`, AG-UI-compatible SSE replay).
+3. **Phase 2:** Browser worker foundation (`apps/browser-worker`, Playwright contexts, command serialization, SSRF checks, S3/MinIO artifacts, heartbeat/recovery).
+4. **Phase 3:** Interrupt foundation (`agent_interrupts`, normal question/form/choice/approval pause/resume, transactional outbox scheduling).
+5. **Phase 4:** Secure credential/OTP flow (dedicated zero-logging endpoint, `SecretCipher`, authenticated worker delivery, security tests).
+6. **Phase 5:** Live browser viewing, control takeover (`apps/browser-gateway`, `leaseVersion`), and `apps/web` UI.
+7. **Phase 6:** MCP (`@modelcontextprotocol/sdk`), OpenTelemetry/redaction, worker draining, and full E2E/security verification.
