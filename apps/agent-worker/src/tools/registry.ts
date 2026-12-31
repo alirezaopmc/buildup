@@ -1,4 +1,5 @@
 import {
+  InterruptFieldSchema,
   redactRecord,
   type ToolActionTier,
   type ToolSource,
@@ -6,6 +7,98 @@ import {
 import { z } from "zod";
 
 import type { RunRepository } from "../db/run-repository.js";
+
+export const INTERRUPT_TOOL_NAMES = new Set<string>([
+  "user.ask_question",
+  "user.request_approval",
+  "user.request_choice",
+  "user.request_form",
+  "user.request_credential",
+  "user.request_otp",
+]);
+
+interface InterruptToolDescriptorSpec {
+  name: string;
+  description: string;
+  schema: z.ZodType;
+}
+
+const INTERRUPT_TOOL_SPECS: InterruptToolDescriptorSpec[] = [
+  {
+    name: "user.ask_question",
+    description: "Pause the run and ask the user a clarifying question.",
+    schema: z.object({
+      title: z.string().min(1).max(255),
+      description: z.string().max(1000).optional(),
+      question: z.string().min(1).max(255),
+    }),
+  },
+  {
+    name: "user.request_approval",
+    description:
+      "Pause the run and request explicit user approval before performing a sensitive action.",
+    schema: z.object({
+      title: z.string().min(1).max(255),
+      description: z.string().max(1000).optional(),
+      actionSummary: z.string().min(1).max(500),
+    }),
+  },
+  {
+    name: "user.request_choice",
+    description:
+      "Pause the run and ask the user to choose one option from a list.",
+    schema: z.object({
+      title: z.string().min(1).max(255),
+      description: z.string().max(1000).optional(),
+      choices: z.array(z.string().min(1)).min(1),
+    }),
+  },
+  {
+    name: "user.request_form",
+    description: "Pause the run and collect structured fields from the user.",
+    schema: z.object({
+      title: z.string().min(1).max(255),
+      description: z.string().max(1000).optional(),
+      fields: z.array(InterruptFieldSchema).min(1),
+    }),
+  },
+  {
+    name: "user.request_credential",
+    description:
+      "Pause the run and securely request login credentials via the secret vault/browser channel.",
+    schema: z.object({
+      title: z.string().min(1).max(255),
+      description: z.string().max(1000).optional(),
+      browserSessionId: z.string().uuid().optional(),
+      usernameSelector: z.string().max(500).optional(),
+      passwordSelector: z.string().max(500).optional(),
+      submitSelector: z.string().max(500).optional(),
+    }),
+  },
+  {
+    name: "user.request_otp",
+    description:
+      "Pause the run and securely request a one-time verification code (OTP) via the secret channel.",
+    schema: z.object({
+      title: z.string().min(1).max(255),
+      description: z.string().max(1000).optional(),
+      browserSessionId: z.string().uuid().optional(),
+      selector: z.string().max(500).optional(),
+      submitSelector: z.string().max(500).optional(),
+    }),
+  },
+];
+
+function schemaToDescriptorParameters(
+  schema: z.ZodType,
+): Record<string, unknown> {
+  const jsonSchema = z.toJSONSchema(schema, {
+    target: "draft-7",
+    unrepresentable: "any",
+  }) as Record<string, unknown>;
+  delete jsonSchema.$schema;
+  return jsonSchema;
+}
 
 export interface WorkerToolContext {
   userId: string;
@@ -137,21 +230,25 @@ export class WorkerToolRegistry {
   }
 
   toOpenAiTools(): ToolBindingDescriptor[] {
-    return this.list().map((tool) => {
-      const jsonSchema = z.toJSONSchema(tool.inputSchema, {
-        target: "draft-7",
-        unrepresentable: "any",
-      }) as Record<string, unknown>;
-      delete jsonSchema.$schema;
-      return {
-        type: "function",
-        function: {
-          name: tool.name,
-          description: tool.description,
-          parameters: jsonSchema,
-        },
-      };
-    });
+    return this.list().map((tool) => ({
+      type: "function",
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: schemaToDescriptorParameters(tool.inputSchema),
+      },
+    }));
+  }
+
+  toInterruptOpenAiTools(): ToolBindingDescriptor[] {
+    return INTERRUPT_TOOL_SPECS.map((spec) => ({
+      type: "function",
+      function: {
+        name: spec.name,
+        description: spec.description,
+        parameters: schemaToDescriptorParameters(spec.schema),
+      },
+    }));
   }
 
   async executeIdempotent(params: {

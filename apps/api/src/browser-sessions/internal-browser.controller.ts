@@ -1,6 +1,12 @@
 import {
+  type BrowserCommandResult,
+  BrowserCommandResultSchema,
+  type BrowserSession,
+  BrowserSessionSchema,
   type BrowserWorker,
   BrowserWorkerSchema,
+  CreateBrowserSessionRequestSchema,
+  ExecuteBrowserCommandRequestSchema,
   type WorkerHeartbeatRequest,
   WorkerHeartbeatRequestSchema,
   type WorkerRegisterRequest,
@@ -12,11 +18,13 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from "@nestjs/common";
 import {
   ApiBody,
+  ApiCreatedResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -41,14 +49,31 @@ const ReconcileWorkersResponseSchema = z.object({
   erroredSessions: z.array(z.string().uuid()),
 });
 
+const InternalCreateBrowserSessionRequestSchema =
+  CreateBrowserSessionRequestSchema.extend({
+    userId: z.string().uuid(),
+    conversationId: z.string().uuid(),
+  });
+type InternalCreateBrowserSessionRequest = z.infer<
+  typeof InternalCreateBrowserSessionRequestSchema
+>;
+
+const InternalExecuteBrowserCommandRequestSchema =
+  ExecuteBrowserCommandRequestSchema.extend({
+    userId: z.string().uuid(),
+  });
+type InternalExecuteBrowserCommandRequest = z.infer<
+  typeof InternalExecuteBrowserCommandRequestSchema
+>;
+
 @ApiTags("Internal")
 @Public()
 @UseGuards(InternalWorkerGuard)
-@Controller("internal/browser-workers")
+@Controller("internal")
 export class InternalBrowserController {
   constructor(private readonly sessionManager: SessionManagerService) {}
 
-  @Post("register")
+  @Post("browser-workers/register")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Register or refresh a browser worker node" })
   @ApiBody({ schema: zodToOpenApiSchema(WorkerRegisterRequestSchema) })
@@ -61,7 +86,7 @@ export class InternalBrowserController {
     return this.sessionManager.registerWorker(body);
   }
 
-  @Post(":workerId/heartbeat")
+  @Post("browser-workers/:workerId/heartbeat")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Record a heartbeat for a browser worker" })
   @ApiParam({ name: "workerId", type: String })
@@ -77,7 +102,7 @@ export class InternalBrowserController {
     return this.sessionManager.heartbeatWorker(workerId, body);
   }
 
-  @Post("reconcile")
+  @Post("browser-workers/reconcile")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
@@ -89,5 +114,44 @@ export class InternalBrowserController {
   @ApiUnauthorizedResponse({ description: "Invalid or missing worker secret" })
   reconcileWorkers(): Promise<ReconcileWorkersResponse> {
     return this.sessionManager.reconcileStaleWorkers();
+  }
+
+  @Post("browser-sessions")
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: "Create a managed browser session on behalf of an agent worker",
+  })
+  @ApiBody({
+    schema: zodToOpenApiSchema(InternalCreateBrowserSessionRequestSchema),
+  })
+  @ApiCreatedResponse({ schema: zodToOpenApiSchema(BrowserSessionSchema) })
+  @ApiUnauthorizedResponse({ description: "Invalid or missing worker secret" })
+  createSession(
+    @Body(new ZodValidationPipe(InternalCreateBrowserSessionRequestSchema))
+    body: InternalCreateBrowserSessionRequest,
+  ): Promise<BrowserSession> {
+    const { userId, conversationId, ...dto } = body;
+    return this.sessionManager.createSession(userId, conversationId, dto);
+  }
+
+  @Post("browser-sessions/:sessionId/commands")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "Execute a browser command on behalf of an agent worker",
+  })
+  @ApiParam({ name: "sessionId", format: "uuid" })
+  @ApiBody({
+    schema: zodToOpenApiSchema(InternalExecuteBrowserCommandRequestSchema),
+  })
+  @ApiOkResponse({ schema: zodToOpenApiSchema(BrowserCommandResultSchema) })
+  @ApiNotFoundResponse({ description: "Browser session not found" })
+  @ApiUnauthorizedResponse({ description: "Invalid or missing worker secret" })
+  executeCommand(
+    @Param("sessionId", new ParseUUIDPipe({ version: "4" })) sessionId: string,
+    @Body(new ZodValidationPipe(InternalExecuteBrowserCommandRequestSchema))
+    body: InternalExecuteBrowserCommandRequest,
+  ): Promise<BrowserCommandResult> {
+    const { userId, ...dto } = body;
+    return this.sessionManager.executeCommand(userId, sessionId, dto);
   }
 }

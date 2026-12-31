@@ -20,5 +20,6 @@ export * from "./api.js";
 export * from "./browser.js";
 export * from "./domain-pack.js";
 export * from "./events.js";
+export * from "./interrupts.js";
 export * from "./llm-settings.js";
 export * from "./widget-spec.js";

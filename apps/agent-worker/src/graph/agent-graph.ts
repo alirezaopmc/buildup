@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
+  InterruptFieldSchema,
+  type InterruptInputSchemaSpec,
+  type InterruptType,
+  redactRecord,
+} from "@buildup/shared";
+import {
   AIMessage,
   type BaseMessage,
   ToolMessage,
@@ -7,6 +13,7 @@ import {
 import {
   Annotation,
   END,
+  interrupt,
   messagesStateReducer,
   START,
   StateGraph,
@@ -15,7 +22,10 @@ import type { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 
 import type { RunRepository } from "../db/run-repository.js";
 import type { AgentChatModel } from "../llm/model-provider.js";
-import type { WorkerToolRegistry } from "../tools/registry.js";
+import {
+  INTERRUPT_TOOL_NAMES,
+  type WorkerToolRegistry,
+} from "../tools/registry.js";
 
 export const AgentGraphState = Annotation.Root({
   conversationId: Annotation<string>(),
@@ -87,6 +97,157 @@ function messageText(msg: BaseMessage | undefined): string {
       return "";
     })
     .join("");
+}
+
+function asNonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+interface MappedInterruptSpec {
+  type: InterruptType;
+  title: string;
+  description: string | null;
+  browserSessionId: string | null;
+  inputSchema: InterruptInputSchemaSpec;
+}
+
+function mapInterruptToolCall(
+  toolName: string,
+  rawArgs: unknown,
+  fallbackBrowserSessionId: string | null,
+): MappedInterruptSpec {
+  const args =
+    typeof rawArgs === "object" && rawArgs !== null
+      ? (rawArgs as Record<string, unknown>)
+      : {};
+  const description = asNonEmptyString(args.description) ?? null;
+
+  switch (toolName) {
+    case "user.ask_question": {
+      const question = asNonEmptyString(args.question) ?? "Answer";
+      return {
+        type: "question",
+        title: asNonEmptyString(args.title) ?? "Clarification needed",
+        description,
+        browserSessionId: null,
+        inputSchema: {
+          fields: [
+            {
+              name: "answer",
+              label: question,
+              type: "text",
+              required: true,
+            },
+          ],
+        },
+      };
+    }
+    case "user.request_approval": {
+      const actionSummary =
+        asNonEmptyString(args.actionSummary) ??
+        description ??
+        asNonEmptyString(args.title) ??
+        "Confirm action";
+      return {
+        type: "approval",
+        title: asNonEmptyString(args.title) ?? "Approval required",
+        description,
+        browserSessionId: null,
+        inputSchema: { actionSummary },
+      };
+    }
+    case "user.request_choice": {
+      const choices = Array.isArray(args.choices)
+        ? args.choices
+            .map((choice) => asNonEmptyString(choice))
+            .filter((choice): choice is string => Boolean(choice))
+        : [];
+      return {
+        type: "choice",
+        title: asNonEmptyString(args.title) ?? "Choose an option",
+        description,
+        browserSessionId: null,
+        inputSchema: { choices },
+      };
+    }
+    case "user.request_form": {
+      const parsedFields = Array.isArray(args.fields)
+        ? args.fields
+            .map((field) => InterruptFieldSchema.safeParse(field))
+            .filter((res) => res.success)
+            .map((res) => res.data)
+        : [];
+      return {
+        type: "form",
+        title: asNonEmptyString(args.title) ?? "Additional details required",
+        description,
+        browserSessionId: null,
+        inputSchema: { fields: parsedFields },
+      };
+    }
+    case "user.request_otp": {
+      const selector = asNonEmptyString(args.selector);
+      const submitSelector = asNonEmptyString(args.submitSelector);
+      const browserSessionId =
+        asNonEmptyString(args.browserSessionId) ?? fallbackBrowserSessionId;
+      return {
+        type: "otp",
+        title: asNonEmptyString(args.title) ?? "Enter OTP",
+        description,
+        browserSessionId,
+        inputSchema: {
+          fields: [
+            {
+              name: "otp",
+              label: "One-time code",
+              type: "otp",
+              required: true,
+              ...(selector ? { selector } : {}),
+            },
+          ],
+          ...(submitSelector ? { submitSelector } : {}),
+        },
+      };
+    }
+    case "user.request_credential": {
+      const usernameSelector = asNonEmptyString(args.usernameSelector);
+      const passwordSelector = asNonEmptyString(args.passwordSelector);
+      const submitSelector = asNonEmptyString(args.submitSelector);
+      const browserSessionId =
+        asNonEmptyString(args.browserSessionId) ?? fallbackBrowserSessionId;
+      return {
+        type: "credential",
+        title: asNonEmptyString(args.title) ?? "Sign in required",
+        description,
+        browserSessionId,
+        inputSchema: {
+          fields: [
+            {
+              name: "username",
+              label: "Username",
+              type: "text",
+              required: true,
+              ...(usernameSelector ? { selector: usernameSelector } : {}),
+            },
+            {
+              name: "password",
+              label: "Password",
+              type: "password",
+              required: true,
+              ...(passwordSelector ? { selector: passwordSelector } : {}),
+            },
+          ],
+          ...(submitSelector ? { submitSelector } : {}),
+        },
+      };
+    }
+    default:
+      throw new Error(`Unsupported interrupt tool: ${toolName}`);
+  }
 }
 
 export function buildAgentGraph(deps: AgentGraphDeps) {
@@ -241,14 +402,112 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
     };
   };
 
+  const requestUserInputNode = async (state: AgentGraphStateType) => {
+    await assertNotCancelled(state.runId);
+    const lastMessage = state.messages[state.messages.length - 1];
+    if (
+      !(lastMessage instanceof AIMessage) ||
+      !lastMessage.tool_calls?.length
+    ) {
+      return { completedSteps: ["request_user_input_empty"] };
+    }
+
+    const call = lastMessage.tool_calls.find((tc) =>
+      INTERRUPT_TOOL_NAMES.has(tc.name),
+    );
+    if (!call) {
+      return { completedSteps: ["request_user_input_empty"] };
+    }
+
+    const toolCallId = call.id ?? `call_interrupt_${state.iteration}`;
+    const idempotencyKey = `${state.runId}:${state.iteration}:${toolCallId}`;
+    const mapped = mapInterruptToolCall(
+      call.name,
+      call.args,
+      state.activeBrowserSessionId,
+    );
+
+    const { interrupt: dbInterrupt, created } =
+      await deps.repository.findOrCreatePendingInterrupt({
+        runId: state.runId,
+        conversationId: state.conversationId,
+        userId: state.userId,
+        browserSessionId: mapped.browserSessionId,
+        idempotencyKey,
+        type: mapped.type,
+        title: mapped.title,
+        description: mapped.description,
+        inputSchema: mapped.inputSchema,
+      });
+
+    if (created) {
+      await deps.repository.appendEvent(
+        state.conversationId,
+        state.runId,
+        "interrupt.created",
+        {
+          interruptId: dbInterrupt.id,
+          type: dbInterrupt.type,
+          title: dbInterrupt.title,
+          browserSessionId: dbInterrupt.browser_session_id,
+        },
+      );
+      await deps.repository.appendEvent(
+        state.conversationId,
+        state.runId,
+        "run.paused",
+        {
+          interruptId: dbInterrupt.id,
+          type: dbInterrupt.type,
+        },
+      );
+    }
+
+    const resumePayload = interrupt({
+      interruptId: dbInterrupt.id,
+      type: dbInterrupt.type,
+      title: dbInterrupt.title,
+    });
+
+    await deps.repository.markInterruptCompleted(dbInterrupt.id);
+
+    const safeResume = redactRecord(
+      typeof resumePayload === "object" && resumePayload !== null
+        ? (resumePayload as Record<string, unknown>)
+        : { value: resumePayload },
+    );
+
+    return {
+      messages: [
+        new ToolMessage({
+          tool_call_id: toolCallId,
+          name: call.name,
+          content: JSON.stringify(safeResume),
+        }),
+      ],
+      pendingInterruptId: null,
+      status: "running",
+      completedSteps: [`interrupt_${dbInterrupt.id}`],
+    };
+  };
+
   const routeAfterReasoning = (state: AgentGraphStateType) => {
     const lastMessage = state.messages[state.messages.length - 1];
-    const hasToolCalls =
+    if (
       lastMessage instanceof AIMessage &&
       Array.isArray(lastMessage.tool_calls) &&
-      lastMessage.tool_calls.length > 0;
-    if (hasToolCalls && state.iteration < deps.maxToolIterations) {
-      return "execute_tools";
+      lastMessage.tool_calls.length > 0
+    ) {
+      if (
+        lastMessage.tool_calls.some((call) =>
+          INTERRUPT_TOOL_NAMES.has(call.name),
+        )
+      ) {
+        return "request_user_input";
+      }
+      if (state.iteration < deps.maxToolIterations) {
+        return "execute_tools";
+      }
     }
     return END;
   };
@@ -257,12 +516,15 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
     .addNode("load_context", loadContextNode)
     .addNode("agent_reasoning", agentReasoningNode)
     .addNode("execute_tools", executeToolsNode)
+    .addNode("request_user_input", requestUserInputNode)
     .addEdge(START, "load_context")
     .addEdge("load_context", "agent_reasoning")
     .addConditionalEdges("agent_reasoning", routeAfterReasoning, [
+      "request_user_input",
       "execute_tools",
       END,
     ])
     .addEdge("execute_tools", "agent_reasoning")
+    .addEdge("request_user_input", "agent_reasoning")
     .compile({ checkpointer: deps.checkpointer });
 }

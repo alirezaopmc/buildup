@@ -29,6 +29,13 @@
       "when": 1798713244126,
       "tag": "0003_browser_worker",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798713979618,
+      "tag": "0004_agent_interrupts",
+      "breakpoints": true
     }
   ]
 }

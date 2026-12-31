@@ -10,6 +10,7 @@ import {
   HumanMessage,
   SystemMessage,
 } from "@langchain/core/messages";
+import { Command } from "@langchain/langgraph";
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import { type Job, Worker } from "bullmq";
 import { Redis } from "ioredis";
@@ -89,6 +90,19 @@ export class AgentWorkerService {
 
   async handleJob(rawPayload: AgentRunJobPayload): Promise<void> {
     const payload = AgentRunJobPayloadSchema.parse(rawPayload);
+
+    if (payload.kind === "resume" && payload.interruptId) {
+      const interruptStatus = await this.repository.getInterruptStatus(
+        payload.interruptId,
+      );
+      if (interruptStatus !== "resolved") {
+        console.log(
+          `[agent-worker] skipping resume for run=${payload.runId} interrupt=${payload.interruptId} status=${interruptStatus ?? "missing"}`,
+        );
+        return;
+      }
+    }
+
     const leased = await this.repository.acquireRunLease(
       payload.runId,
       this.config.workerId,
@@ -130,11 +144,10 @@ export class AgentWorkerService {
         this.config.llmMode === "mock"
           ? null
           : await this.repository.getUserLlmSettings(leased.user_id);
-      const model = await createChatModelForUser(
-        this.config,
-        userSettings,
-        this.toolRegistry.toOpenAiTools(),
-      );
+      const model = await createChatModelForUser(this.config, userSettings, [
+        ...this.toolRegistry.toOpenAiTools(),
+        ...this.toolRegistry.toInterruptOpenAiTools(),
+      ]);
       const graph = buildAgentGraph({
         repository: this.repository,
         toolRegistry: this.toolRegistry,
@@ -146,41 +159,55 @@ export class AgentWorkerService {
           new AbortController().signal,
       });
 
-      await this.repository.appendEvent(
-        leased.conversation_id,
-        leased.id,
-        "run.started",
-        {
-          workerId: this.config.workerId,
-          graphThreadId: leased.graph_thread_id,
+      const threadConfig = {
+        configurable: {
+          thread_id: leased.graph_thread_id,
         },
-      );
+      };
 
-      const history = await this.repository.loadConversationHistory(
-        leased.conversation_id,
-      );
-
-      await graph.invoke(
-        {
-          conversationId: leased.conversation_id,
-          runId: leased.id,
-          userId: leased.user_id,
-          messages: historyToMessages(history),
-          iteration: 0,
-          status: "running",
-        },
-        {
-          configurable: {
-            thread_id: leased.graph_thread_id,
+      if (payload.kind === "resume") {
+        await graph.invoke(
+          new Command({ resume: payload.resumeMeta ?? {} }),
+          threadConfig,
+        );
+      } else {
+        await this.repository.appendEvent(
+          leased.conversation_id,
+          leased.id,
+          "run.started",
+          {
+            workerId: this.config.workerId,
+            graphThreadId: leased.graph_thread_id,
           },
-        },
-      );
+        );
+
+        const history = await this.repository.loadConversationHistory(
+          leased.conversation_id,
+        );
+
+        await graph.invoke(
+          {
+            conversationId: leased.conversation_id,
+            runId: leased.id,
+            userId: leased.user_id,
+            messages: historyToMessages(history),
+            iteration: 0,
+            status: "running",
+          },
+          threadConfig,
+        );
+      }
 
       if (
         abortController.signal.aborted ||
         (await this.repository.isCancelRequested(leased.id))
       ) {
         throw new RunCancelledError();
+      }
+
+      const snapshot = await graph.getState(threadConfig);
+      if (snapshot.next && snapshot.next.length > 0) {
+        return;
       }
 
       await this.repository.markRunCompleted(

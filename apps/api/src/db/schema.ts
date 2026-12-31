@@ -1,4 +1,8 @@
-import type { MessageContentPart, StartRunOptions } from "@buildup/shared";
+import type {
+  InterruptInputSchemaSpec,
+  MessageContentPart,
+  StartRunOptions,
+} from "@buildup/shared";
 import { sql } from "drizzle-orm";
 import {
   boolean,
@@ -401,6 +405,53 @@ export const browserArtifacts = pgTable(
   ],
 );
 
+// --- Phase 3 & 4: Durable Interrupts ---
+
+export const agentInterrupts = pgTable(
+  "agent_interrupts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => agentRuns.id, { onDelete: "cascade" }),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    browserSessionId: uuid("browser_session_id").references(
+      () => browserSessions.id,
+      { onDelete: "set null" },
+    ),
+    idempotencyKey: varchar("idempotency_key", { length: 255 }).unique(),
+    type: varchar("type", { length: 32 }).notNull(),
+    status: varchar("status", { length: 24 }).notNull().default("pending"),
+    title: varchar("title", { length: 255 }).notNull(),
+    description: text("description"),
+    inputSchema: jsonb("input_schema")
+      .$type<InterruptInputSchemaSpec>()
+      .notNull(),
+    responseRef: jsonb("response_ref").$type<Record<string, unknown> | null>(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("agent_interrupts_run_created_idx").on(table.runId, table.createdAt),
+    index("agent_interrupts_user_status_idx").on(table.userId, table.status),
+    index("agent_interrupts_conversation_status_idx").on(
+      table.conversationId,
+      table.status,
+    ),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type RefreshTokenRow = typeof refreshTokens.$inferSelect;
@@ -417,3 +468,4 @@ export type BrowserSessionRow = typeof browserSessions.$inferSelect;
 export type BrowserControlLeaseRow = typeof browserControlLeases.$inferSelect;
 export type BrowserActionRow = typeof browserActions.$inferSelect;
 export type BrowserArtifactRow = typeof browserArtifacts.$inferSelect;
+export type AgentInterruptRow = typeof agentInterrupts.$inferSelect;

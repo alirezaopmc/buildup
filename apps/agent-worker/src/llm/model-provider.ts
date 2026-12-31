@@ -120,35 +120,134 @@ class MockAgentChatModel implements AgentChatModel {
       toolMessagesAfterPrompt.map((msg) => msg.name ?? ""),
     );
     const lower = prompt.toLowerCase();
-    const calc = parseSimpleCalculation(prompt);
-    const wantsCalc = Boolean(calc) || /\b(calc|calculate|sum)\b/i.test(lower);
-    const wantsTime = /\b(time|clock|date|utc|timestamp)\b/i.test(lower);
 
-    if (wantsCalc && !calledNames.has("workspace.calculate")) {
-      const args = calc ?? { op: "add" as const, a: 2, b: 3 };
+    const hasAskTrigger = lower.includes("[ask:question]");
+    const hasApproveTrigger = lower.includes("[approve:action]");
+    const otpMatch = /\[otp:([0-9a-f-]+):([^:\]]+):([^\]]+)\]/i.exec(prompt);
+    const credMatch =
+      /\[cred:([0-9a-f-]+):([^:\]]+):([^:\]]+):([^\]]+)\]/i.exec(prompt);
+    const hasInterruptTrigger =
+      hasAskTrigger ||
+      hasApproveTrigger ||
+      Boolean(otpMatch) ||
+      Boolean(credMatch);
+
+    if (hasAskTrigger && !calledNames.has("user.ask_question")) {
       return new AIMessage({
         content: "",
         tool_calls: [
           {
-            id: `call_calc_${randomUUID().slice(0, 8)}`,
-            name: "workspace.calculate",
-            args,
+            id: `call_ask_${randomUUID().slice(0, 8)}`,
+            name: "user.ask_question",
+            args: {
+              title: "Clarification needed",
+              description: "Which environment should I inspect?",
+              question: "Environment",
+            },
           },
         ],
       });
     }
 
-    if (wantsTime && !calledNames.has("workspace.get_current_time")) {
+    if (hasApproveTrigger && !calledNames.has("user.request_approval")) {
       return new AIMessage({
         content: "",
         tool_calls: [
           {
-            id: `call_time_${randomUUID().slice(0, 8)}`,
-            name: "workspace.get_current_time",
-            args: {},
+            id: `call_approve_${randomUUID().slice(0, 8)}`,
+            name: "user.request_approval",
+            args: {
+              title: "Approval required",
+              description: "Approve exporting monthly report?",
+              actionSummary: "Export monthly report",
+            },
           },
         ],
       });
+    }
+
+    if (
+      otpMatch?.[1] &&
+      otpMatch[2] &&
+      otpMatch[3] &&
+      !calledNames.has("user.request_otp")
+    ) {
+      return new AIMessage({
+        content: "",
+        tool_calls: [
+          {
+            id: `call_otp_${randomUUID().slice(0, 8)}`,
+            name: "user.request_otp",
+            args: {
+              title: "Enter OTP",
+              description: "Provide the one-time verification code.",
+              browserSessionId: otpMatch[1],
+              selector: otpMatch[2],
+              submitSelector: otpMatch[3],
+            },
+          },
+        ],
+      });
+    }
+
+    if (
+      credMatch?.[1] &&
+      credMatch[2] &&
+      credMatch[3] &&
+      credMatch[4] &&
+      !calledNames.has("user.request_credential")
+    ) {
+      return new AIMessage({
+        content: "",
+        tool_calls: [
+          {
+            id: `call_cred_${randomUUID().slice(0, 8)}`,
+            name: "user.request_credential",
+            args: {
+              title: "Sign in required",
+              description: "Enter username and password.",
+              browserSessionId: credMatch[1],
+              usernameSelector: credMatch[2],
+              passwordSelector: credMatch[3],
+              submitSelector: credMatch[4],
+            },
+          },
+        ],
+      });
+    }
+
+    if (!hasInterruptTrigger) {
+      const calc = parseSimpleCalculation(prompt);
+      const wantsCalc =
+        Boolean(calc) || /\b(calc|calculate|sum)\b/i.test(lower);
+      const wantsTime = /\b(time|clock|date|utc|timestamp)\b/i.test(lower);
+
+      if (wantsCalc && !calledNames.has("workspace.calculate")) {
+        const args = calc ?? { op: "add" as const, a: 2, b: 3 };
+        return new AIMessage({
+          content: "",
+          tool_calls: [
+            {
+              id: `call_calc_${randomUUID().slice(0, 8)}`,
+              name: "workspace.calculate",
+              args,
+            },
+          ],
+        });
+      }
+
+      if (wantsTime && !calledNames.has("workspace.get_current_time")) {
+        return new AIMessage({
+          content: "",
+          tool_calls: [
+            {
+              id: `call_time_${randomUUID().slice(0, 8)}`,
+              name: "workspace.get_current_time",
+              args: {},
+            },
+          ],
+        });
+      }
     }
 
     if (toolMessagesAfterPrompt.length > 0) {

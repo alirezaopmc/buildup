@@ -12,7 +12,10 @@ import {
   type BrowserWorkerStatus,
   type CreateBrowserSessionRequest,
   type ExecuteBrowserCommandRequest,
+  type InterruptField,
   redactRecord,
+  type SecretOutcome,
+  SecretOutcomeSchema,
   type WorkerHeartbeatRequest,
   type WorkerRegisterRequest,
 } from "@buildup/shared";
@@ -27,8 +30,10 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { and, asc, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { z } from "zod";
 
 import { ArtifactsService } from "../artifacts/artifacts.service.js";
+import { encryptSecret } from "../common/crypto.js";
 import { AppConfigService } from "../config/config.module.js";
 import { DbService } from "../db/db.service.js";
 import {
@@ -65,6 +70,28 @@ interface WorkerCreateSessionResponse {
 
 interface WorkerStorageStateResponse {
   storageState: Record<string, unknown>;
+}
+
+const WorkerSecretFillResponseSchema = z.object({
+  outcome: SecretOutcomeSchema,
+  currentUrl: z.string().nullable().optional(),
+  pageTitle: z.string().nullable().optional(),
+});
+
+export interface DeliverSecretFillParams {
+  userId: string;
+  sessionId: string;
+  interruptId: string;
+  fields: Record<string, string>;
+  fieldSpecs: InterruptField[];
+  submitSelector?: string;
+  submit: boolean;
+}
+
+export interface DeliverSecretFillResult {
+  outcome: SecretOutcome;
+  currentUrl: string | null;
+  pageTitle: string | null;
 }
 
 export interface BackupStorageStateResponse {
@@ -657,6 +684,96 @@ export class SessionManagerService {
       screenshotBase64: workerResult.screenshotBase64,
       artifactId,
       artifactUrl,
+    };
+  }
+
+  async deliverSecretFillToWorker(
+    params: DeliverSecretFillParams,
+  ): Promise<DeliverSecretFillResult> {
+    const { session, lease } = await this.findSessionWithLease(
+      params.userId,
+      params.sessionId,
+    );
+
+    const status = session.status as BrowserSessionStatus;
+    if (status === "closed" || status === "closing" || status === "error") {
+      throw new ConflictException(
+        `Browser session cannot accept secret fill in status "${status}"`,
+      );
+    }
+
+    if (!session.workerId) {
+      throw new ServiceUnavailableException(
+        "Browser session has no assigned worker",
+      );
+    }
+    const worker = await this.requireWorkerById(session.workerId);
+
+    const encryptionKey = this.configService.secretsEncryptionKey;
+    if (!encryptionKey || encryptionKey.trim().length === 0) {
+      throw new InternalServerErrorException(
+        "SECRETS_ENCRYPTION_KEY is not configured",
+      );
+    }
+
+    const leaseVersion = lease?.leaseVersion ?? 1;
+    const encryptedPayload = encryptSecret(
+      JSON.stringify({
+        sessionId: params.sessionId,
+        interruptId: params.interruptId,
+        fields: params.fields,
+        fieldSpecs: params.fieldSpecs,
+        submitSelector: params.submitSelector,
+        submit: params.submit,
+        leaseVersion,
+        expiresAt: Date.now() + 30_000,
+      }),
+      encryptionKey,
+    );
+
+    const rawResult = await this.callWorker<unknown>(
+      worker.internalUrl,
+      `/internal/sessions/${params.sessionId}/secret-fill`,
+      {
+        method: "POST",
+        body: { encryptedPayload },
+      },
+    );
+
+    const parsed = WorkerSecretFillResponseSchema.safeParse(rawResult);
+    if (!parsed.success) {
+      throw new BadGatewayException(
+        "Browser worker returned an invalid secret-fill result",
+      );
+    }
+
+    const now = new Date();
+    const sessionUpdate: Partial<typeof browserSessions.$inferInsert> = {
+      lastActivityAt: now,
+      updatedAt: now,
+    };
+    if (parsed.data.currentUrl !== undefined) {
+      sessionUpdate.currentUrl = parsed.data.currentUrl;
+    }
+    if (parsed.data.pageTitle !== undefined) {
+      sessionUpdate.pageTitle = parsed.data.pageTitle;
+    }
+
+    await this.dbService.db
+      .update(browserSessions)
+      .set(sessionUpdate)
+      .where(eq(browserSessions.id, params.sessionId));
+
+    return {
+      outcome: parsed.data.outcome,
+      currentUrl:
+        parsed.data.currentUrl !== undefined
+          ? parsed.data.currentUrl
+          : session.currentUrl,
+      pageTitle:
+        parsed.data.pageTitle !== undefined
+          ? parsed.data.pageTitle
+          : session.pageTitle,
     };
   }
 

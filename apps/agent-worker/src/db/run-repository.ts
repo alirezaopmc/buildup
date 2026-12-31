@@ -1,6 +1,9 @@
 import {
   type AgentEventRecord,
   type AgentEventType,
+  type InterruptInputSchemaSpec,
+  type InterruptStatus,
+  type InterruptType,
   type MessageContentPart,
   redactRecord,
   runEventChannel,
@@ -39,6 +42,17 @@ export interface UserLlmSettingsRow {
   base_url: string;
   api_key_encrypted: string;
   model: string;
+}
+
+export interface PendingInterruptRow {
+  id: string;
+  run_id: string;
+  conversation_id: string;
+  user_id: string;
+  browser_session_id: string | null;
+  type: InterruptType;
+  status: InterruptStatus;
+  title: string;
 }
 
 export class RunRepository {
@@ -339,6 +353,147 @@ export class RunRepository {
         WHERE id = $1
       `,
       [executionId, JSON.stringify(redactRecord(error))],
+    );
+  }
+
+  async findOrCreatePendingInterrupt(params: {
+    runId: string;
+    conversationId: string;
+    userId: string;
+    browserSessionId?: string | null;
+    idempotencyKey: string;
+    type: InterruptType;
+    title: string;
+    description?: string | null;
+    inputSchema: InterruptInputSchemaSpec;
+    expiresInSeconds?: number;
+  }): Promise<{ interrupt: PendingInterruptRow; created: boolean }> {
+    const existing = await this.pool.query<PendingInterruptRow>(
+      `
+        SELECT id, run_id, conversation_id, user_id, browser_session_id, type, status, title
+        FROM agent_interrupts
+        WHERE idempotency_key = $1
+        LIMIT 1
+      `,
+      [params.idempotencyKey],
+    );
+    const existingRow = existing.rows[0];
+    if (existingRow) {
+      return { interrupt: existingRow, created: false };
+    }
+
+    const expiresInSeconds = Math.max(
+      1,
+      Math.floor(params.expiresInSeconds ?? 1800),
+    );
+    const pausedRunStatus =
+      params.type === "approval" ? "waiting_for_approval" : "waiting_for_user";
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const insertRes = await client.query<PendingInterruptRow>(
+        `
+          INSERT INTO agent_interrupts (
+            run_id,
+            conversation_id,
+            user_id,
+            browser_session_id,
+            idempotency_key,
+            type,
+            status,
+            title,
+            description,
+            input_schema,
+            expires_at
+          )
+          VALUES (
+            $1,
+            $2,
+            $3,
+            $4,
+            $5,
+            $6,
+            'pending',
+            $7,
+            $8,
+            $9::jsonb,
+            NOW() + ($10::int * INTERVAL '1 second')
+          )
+          ON CONFLICT (idempotency_key) DO NOTHING
+          RETURNING id, run_id, conversation_id, user_id, browser_session_id, type, status, title
+        `,
+        [
+          params.runId,
+          params.conversationId,
+          params.userId,
+          params.browserSessionId ?? null,
+          params.idempotencyKey,
+          params.type,
+          params.title,
+          params.description ?? null,
+          JSON.stringify(params.inputSchema),
+          expiresInSeconds,
+        ],
+      );
+
+      const insertedRow = insertRes.rows[0];
+      if (insertedRow) {
+        await client.query(
+          `
+            UPDATE agent_runs
+            SET status = $2,
+                updated_at = NOW()
+            WHERE id = $1
+          `,
+          [params.runId, pausedRunStatus],
+        );
+        await client.query("COMMIT");
+        return { interrupt: insertedRow, created: true };
+      }
+
+      const raceRes = await client.query<PendingInterruptRow>(
+        `
+          SELECT id, run_id, conversation_id, user_id, browser_session_id, type, status, title
+          FROM agent_interrupts
+          WHERE idempotency_key = $1
+          LIMIT 1
+        `,
+        [params.idempotencyKey],
+      );
+      const raceRow = raceRes.rows[0];
+      if (!raceRow) {
+        throw new Error(
+          `Failed to find or create interrupt for key ${params.idempotencyKey}`,
+        );
+      }
+      await client.query("COMMIT");
+      return { interrupt: raceRow, created: false };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async getInterruptStatus(interruptId: string): Promise<string | null> {
+    const res = await this.pool.query<{ status: string }>(
+      "SELECT status FROM agent_interrupts WHERE id = $1 LIMIT 1",
+      [interruptId],
+    );
+    return res.rows[0]?.status ?? null;
+  }
+
+  async markInterruptCompleted(interruptId: string): Promise<void> {
+    await this.pool.query(
+      `
+        UPDATE agent_interrupts
+        SET status = 'completed',
+            updated_at = NOW()
+        WHERE id = $1
+      `,
+      [interruptId],
     );
   }
 

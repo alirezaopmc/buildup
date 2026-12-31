@@ -33,6 +33,7 @@ const EnvSchema = z.object({
     .positive()
     .default(5000),
   ALLOW_PRIVATE_BROWSER_URLS: z.string().optional(),
+  SECRETS_ENCRYPTION_KEY: z.string().optional(),
   NODE_ENV: z.string().default("development"),
 });
 
@@ -47,6 +48,7 @@ export interface BrowserWorkerConfig {
   maxPagesPerSession: number;
   heartbeatIntervalMs: number;
   allowPrivateBrowserUrls: boolean;
+  secretsEncryptionKey?: string;
   nodeEnv: string;
 }
 
@@ -130,6 +132,7 @@ export function loadBrowserWorkerConfig(): BrowserWorkerConfig {
     maxPagesPerSession: d.BROWSER_MAX_PAGES_PER_SESSION,
     heartbeatIntervalMs: d.BROWSER_HEARTBEAT_INTERVAL_MS,
     allowPrivateBrowserUrls: d.ALLOW_PRIVATE_BROWSER_URLS === "true",
+    secretsEncryptionKey: d.SECRETS_ENCRYPTION_KEY?.trim() || undefined,
     nodeEnv: d.NODE_ENV,
   };
 }

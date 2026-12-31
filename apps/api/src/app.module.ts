@@ -11,6 +11,7 @@ import { ConversationsModule } from "./conversations/conversations.module.js";
 import { DbModule } from "./db/db.module.js";
 import { EventsModule } from "./events/events.module.js";
 import { HealthModule } from "./health/health.module.js";
+import { InterruptsModule } from "./interrupts/interrupts.module.js";
 import { LlmSettingsModule } from "./llm-settings/llm-settings.module.js";
 import { OutboxModule } from "./outbox/outbox.module.js";
 import { PagesModule } from "./pages/pages.module.js";
@@ -39,6 +40,7 @@ import { ToolsModule } from "./tools/tools.module.js";
     ConversationsModule,
     RunsModule,
     BrowserSessionsModule,
+    InterruptsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

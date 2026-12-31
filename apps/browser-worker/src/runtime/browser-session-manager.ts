@@ -24,13 +24,47 @@ import {
   chromium,
   type Page,
 } from "playwright";
-import { ZodError } from "zod";
+import { ZodError, z } from "zod";
+import { decryptSecret } from "../security/crypto.js";
 import { validateExternalBaseUrl } from "../security/url-guard.js";
 import { SessionMutex } from "./session-mutex.js";
 
 const MAX_ARIA_SNAPSHOT_BYTES = 16 * 1024;
 const DEFAULT_NAV_TIMEOUT_MS = 30_000;
 const DEFAULT_ACTION_TIMEOUT_MS = 15_000;
+const SECRET_FILL_TIMEOUT_MS = 10_000;
+const SECRET_SUBMIT_LOAD_TIMEOUT_MS = 5_000;
+const SECRET_SUBMIT_SETTLE_MS = 150;
+const HEX_KEY_REGEX = /^[0-9a-fA-F]{64}$/;
+const DEFAULT_PASSWORD_SELECTOR = 'input[type="password"]';
+const DEFAULT_OTP_SELECTOR =
+  'input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input';
+
+const SecretFillFieldSpecSchema = z.object({
+  name: z.string().min(1),
+  selector: z.string().min(1).optional(),
+  type: z.string().min(1).optional(),
+});
+
+const SecretFillPayloadSchema = z.object({
+  sessionId: z.string().min(1),
+  interruptId: z.string().min(1),
+  fields: z.record(z.string(), z.string()),
+  fieldSpecs: z.array(SecretFillFieldSpecSchema).default([]),
+  submitSelector: z.string().min(1).optional(),
+  submit: z.boolean().default(true),
+  leaseVersion: z.number().int().positive(),
+  expiresAt: z.number().finite(),
+});
+
+export type SecretFillOutcome =
+  "authentication_success" | "authentication_failed" | "needs_another_input";
+
+export interface SecretFillResult {
+  outcome: SecretFillOutcome;
+  currentUrl: string | null;
+  pageTitle: string | null;
+}
 
 const READ_ONLY_ACTIONS = new Set<BrowserActionType>([
   "screenshot",
@@ -671,6 +705,27 @@ export class BrowserSessionManager {
           rawSnapshot = await page.locator("body").ariaSnapshot({
             timeout: 10_000,
           });
+          const sensitiveInputs = page.locator(
+            'input[type="password"], input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[name*="password" i], input[id*="password" i]',
+          );
+          const count = await sensitiveInputs.count();
+          const valuesToMask: string[] = [];
+          for (let i = 0; i < count; i += 1) {
+            try {
+              const val = await sensitiveInputs
+                .nth(i)
+                .inputValue({ timeout: 500 });
+              if (val && val.length > 0) {
+                valuesToMask.push(val);
+              }
+            } catch {
+              // ignore detached/unreadable input
+            }
+          }
+          valuesToMask.sort((a, b) => b.length - a.length);
+          for (const secret of valuesToMask) {
+            rawSnapshot = rawSnapshot.replaceAll(secret, "[REDACTED]");
+          }
         } catch {
           rawSnapshot = "";
         }
@@ -862,6 +917,158 @@ export class BrowserSessionManager {
         };
       }
     }
+  }
+
+  async consumeSecretFill(
+    sessionId: string,
+    encryptedPayload: string,
+    encryptionKey: string,
+  ): Promise<SecretFillResult> {
+    const trimmedKey = encryptionKey.trim();
+    if (!HEX_KEY_REGEX.test(trimmedKey)) {
+      throw new BrowserWorkerError(
+        "Secret fill encryption key is not properly configured",
+        500,
+      );
+    }
+
+    return this.mutex.runExclusive(sessionId, async () => {
+      const session = this.getSessionOrThrow(sessionId);
+
+      let plaintext: string;
+      try {
+        plaintext = decryptSecret(encryptedPayload, trimmedKey);
+      } catch {
+        throw new BrowserWorkerError("Invalid encrypted secret payload", 400);
+      }
+
+      let rawPayload: unknown;
+      try {
+        rawPayload = JSON.parse(plaintext);
+      } catch {
+        throw new BrowserWorkerError("Invalid secret payload JSON", 400);
+      } finally {
+        plaintext = "";
+      }
+
+      const parsed = SecretFillPayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        if (
+          rawPayload &&
+          typeof rawPayload === "object" &&
+          "fields" in rawPayload &&
+          rawPayload.fields &&
+          typeof rawPayload.fields === "object"
+        ) {
+          const maybeFields = rawPayload.fields as Record<string, unknown>;
+          for (const key of Object.keys(maybeFields)) {
+            maybeFields[key] = "";
+            delete maybeFields[key];
+          }
+        }
+        throw new BrowserWorkerError("Invalid secret payload schema", 400);
+      }
+
+      const payload = parsed.data;
+      try {
+        if (payload.sessionId !== sessionId) {
+          throw new BrowserWorkerError(
+            "Secret payload sessionId mismatch",
+            400,
+          );
+        }
+        if (payload.leaseVersion !== session.leaseVersion) {
+          throw new BrowserWorkerError(
+            "Stale leaseVersion for secret fill",
+            409,
+          );
+        }
+        if (payload.expiresAt <= Date.now()) {
+          throw new BrowserWorkerError("Secret payload has expired", 400);
+        }
+
+        const page = this.getActivePage(session);
+        let lastSelector: string | null = null;
+
+        try {
+          for (const [fieldName, secretValue] of Object.entries(
+            payload.fields,
+          )) {
+            const spec = payload.fieldSpecs.find(
+              (entry) => entry.name === fieldName,
+            );
+            const selector =
+              spec?.selector ??
+              (spec?.type === "password"
+                ? DEFAULT_PASSWORD_SELECTOR
+                : DEFAULT_OTP_SELECTOR);
+            await page
+              .locator(selector)
+              .first()
+              .fill(secretValue, { timeout: SECRET_FILL_TIMEOUT_MS });
+            lastSelector = selector;
+          }
+
+          if (payload.submit !== false) {
+            if (payload.submitSelector) {
+              await page
+                .locator(payload.submitSelector)
+                .first()
+                .click({ timeout: SECRET_FILL_TIMEOUT_MS });
+            } else if (lastSelector) {
+              await page
+                .locator(lastSelector)
+                .first()
+                .press("Enter", { timeout: SECRET_FILL_TIMEOUT_MS });
+            }
+            await page
+              .waitForLoadState("domcontentloaded", {
+                timeout: SECRET_SUBMIT_LOAD_TIMEOUT_MS,
+              })
+              .catch(() => undefined);
+            await page
+              .waitForTimeout(SECRET_SUBMIT_SETTLE_MS)
+              .catch(() => undefined);
+          }
+        } catch (error) {
+          if (error instanceof BrowserWorkerError) {
+            throw error;
+          }
+          throw new BrowserWorkerError("Secret fill interaction failed", 500);
+        }
+
+        let outcome: SecretFillOutcome = "authentication_success";
+        try {
+          if (
+            (await page
+              .locator('[data-auth-status="failed"], [data-auth-error]')
+              .count()) > 0
+          ) {
+            outcome = "authentication_failed";
+          } else if (
+            (await page.locator('[data-otp-required="true"]').count()) > 0
+          ) {
+            outcome = "needs_another_input";
+          }
+        } catch {
+          throw new BrowserWorkerError(
+            "Unable to determine authentication outcome",
+            500,
+          );
+        }
+
+        return {
+          outcome,
+          currentUrl: safePageUrl(page),
+          pageTitle: await safePageTitle(page),
+        };
+      } finally {
+        for (const key of Object.keys(payload.fields)) {
+          payload.fields[key] = "";
+          delete payload.fields[key];
+        }
+      }
+    });
   }
 
   async exportStorageState(sessionId: string): Promise<StorageStateSnapshot> {

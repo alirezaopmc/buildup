@@ -47,6 +47,10 @@ export function setupApiDocs(app: INestApplication): void {
       "Managed browser sessions, control leases, commands, and artifacts",
     )
     .addTag(
+      "Interrupts",
+      "Durable human-in-the-loop interrupts and zero-LLM secret delivery",
+    )
+    .addTag(
       "Internal",
       "Internal worker-to-API endpoints protected by x-worker-secret",
     )

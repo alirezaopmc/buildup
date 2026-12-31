@@ -12,6 +12,7 @@ import {
 } from "../runtime/browser-session-manager.js";
 
 const MAX_REQUEST_BODY_BYTES = 5 * 1024 * 1024;
+const MAX_SECRET_FILL_BODY_BYTES = 8192;
 
 const CreateSessionBodySchema = z.object({
   sessionId: z.string().uuid(),
@@ -28,10 +29,15 @@ const UpdateLeaseBodySchema = z.object({
   leaseVersion: z.number().int().positive(),
 });
 
+const SecretFillBodySchema = z.object({
+  encryptedPayload: z.string().min(1),
+});
+
 export interface WorkerHttpServerOptions {
   workerId: string;
   maxSessions: number;
   internalWorkerSecret: string;
+  secretsEncryptionKey?: string;
   sessionManager: BrowserSessionManager;
 }
 
@@ -63,14 +69,17 @@ function sendJson(
   res.end(body);
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+async function readJsonBody(
+  req: IncomingMessage,
+  maxBytes: number = MAX_REQUEST_BODY_BYTES,
+): Promise<unknown> {
   const chunks: Buffer[] = [];
   let totalBytes = 0;
 
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     totalBytes += buf.byteLength;
-    if (totalBytes > MAX_REQUEST_BODY_BYTES) {
+    if (totalBytes > maxBytes) {
       throw new BrowserWorkerError("Request body exceeds maximum size", 413);
     }
     chunks.push(buf);
@@ -212,6 +221,38 @@ export function createWorkerHttpServer(
               parsed.data.leaseVersion,
             );
             sendJson(res, 200, updated);
+            return;
+          }
+
+          if (
+            method === "POST" &&
+            subResource === "secret-fill" &&
+            segments.length === 4
+          ) {
+            const body = await readJsonBody(req, MAX_SECRET_FILL_BODY_BYTES);
+            const parsed = SecretFillBodySchema.safeParse(body);
+            if (!parsed.success) {
+              sendJson(res, 400, {
+                error: "Invalid secret-fill request body",
+              });
+              return;
+            }
+            const encryptionKey =
+              options.secretsEncryptionKey?.trim() ||
+              process.env.SECRETS_ENCRYPTION_KEY?.trim() ||
+              "";
+            if (!encryptionKey) {
+              sendJson(res, 500, {
+                error: "Secret fill is not configured on this worker",
+              });
+              return;
+            }
+            const result = await sessionManager.consumeSecretFill(
+              sessionId,
+              parsed.data.encryptedPayload,
+              encryptionKey,
+            );
+            sendJson(res, 200, result);
             return;
           }
 
