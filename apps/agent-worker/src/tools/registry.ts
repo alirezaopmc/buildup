@@ -120,6 +120,11 @@ export interface WorkerToolDefinition<TInput = unknown> {
   tier: ToolActionTier;
   timeoutMs: number;
   inputSchema: z.ZodType<TInput>;
+  /**
+   * Optional raw JSON Schema passed directly to the model (for example MCP tool
+   * schemas discovered at runtime) instead of converting inputSchema via Zod.
+   */
+  rawParameters?: Record<string, unknown>;
   execute: (
     input: TInput,
     ctx: WorkerToolContext,
@@ -272,7 +277,12 @@ export class WorkerToolRegistry {
       function: {
         name: tool.name,
         description: tool.description,
-        parameters: schemaToDescriptorParameters(tool.inputSchema),
+        parameters:
+          tool.rawParameters &&
+          typeof tool.rawParameters === "object" &&
+          !Array.isArray(tool.rawParameters)
+            ? tool.rawParameters
+            : schemaToDescriptorParameters(tool.inputSchema),
       },
     }));
   }

@@ -17,10 +17,11 @@ import { ResponsiveSheet } from "@manovaspace/ui/experimental";
 import {
   AlertTriangleIcon,
   GlobeAltIcon,
+  LockIcon,
   PlusIcon,
   TrashIcon,
 } from "@manovaspace/ui/icons";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { apiClient } from "@/lib/api-client";
@@ -28,6 +29,7 @@ import { apiClient } from "@/lib/api-client";
 export interface McpSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialServerUrl?: string | null;
 }
 
 function connectionBadgeVariant(
@@ -38,10 +40,39 @@ function connectionBadgeVariant(
   return "neutral";
 }
 
+function deriveMcpDefaultsFromUrl(rawUrl: string): {
+  name: string;
+  slug: string;
+} {
+  try {
+    const parsed = new URL(rawUrl);
+    const hostParts = parsed.hostname.split(".").filter(Boolean);
+    const meaningful =
+      hostParts.find((part) => !["mcp", "api", "www"].includes(part)) ??
+      hostParts[0] ??
+      "mcp-server";
+    const slug = `${meaningful}-mcp`
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60);
+    const displayBase =
+      meaningful.charAt(0).toUpperCase() + meaningful.slice(1);
+    return {
+      name: `${displayBase} MCP`,
+      slug: slug.length >= 2 ? slug : "custom-mcp",
+    };
+  } catch {
+    return { name: "", slug: "" };
+  }
+}
+
 export function McpSettingsDialog({
   open,
   onOpenChange,
+  initialServerUrl,
 }: McpSettingsDialogProps) {
+  const locale = useLocale() === "en" ? "en" : "fa";
   const t = useTranslations("mcpSettings");
   const tCommon = useTranslations("common");
 
@@ -59,7 +90,11 @@ export function McpSettingsDialog({
   const [creating, setCreating] = useState(false);
 
   const [busyServerId, setBusyServerId] = useState<string | null>(null);
+  const [oauthServerId, setOauthServerId] = useState<string | null>(null);
   const [tokenInputs, setTokenInputs] = useState<Record<string, string>>({});
+  const [expandedToolsByServer, setExpandedToolsByServer] = useState<
+    Record<string, boolean>
+  >({});
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -86,6 +121,16 @@ export function McpSettingsDialog({
     }
     void loadAll();
   }, [open, loadAll]);
+
+  useEffect(() => {
+    if (!open || !initialServerUrl?.trim()) return;
+    const trimmed = initialServerUrl.trim();
+    const defaults = deriveMcpDefaultsFromUrl(trimmed);
+    setShowAddForm(true);
+    setUrl(trimmed);
+    setName((prev) => prev || defaults.name);
+    setSlug((prev) => prev || defaults.slug);
+  }, [open, initialServerUrl]);
 
   async function handleAddServer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -129,12 +174,12 @@ export function McpSettingsDialog({
     }
   }
 
-  async function handleConnect(serverId: string) {
-    if (busyServerId) return;
+  async function handleConnect(serverId: string, isRefresh = false) {
+    if (busyServerId || oauthServerId) return;
     setBusyServerId(serverId);
     setActionError(null);
     try {
-      const rawToken = tokenInputs[serverId]?.trim();
+      const rawToken = isRefresh ? undefined : tokenInputs[serverId]?.trim();
       const conn = await apiClient.connectMcpServer(
         serverId,
         rawToken ? { authToken: rawToken } : {},
@@ -143,21 +188,38 @@ export function McpSettingsDialog({
         const rest = prev.filter((item) => item.serverId !== serverId);
         return [conn, ...rest];
       });
-      setTokenInputs((prev) => {
-        const next = { ...prev };
-        delete next[serverId];
-        return next;
-      });
-      toast({ title: t("connectedToast") });
+      if (!isRefresh) {
+        setTokenInputs((prev) => {
+          const next = { ...prev };
+          delete next[serverId];
+          return next;
+        });
+      }
+      toast({ title: isRefresh ? t("refreshedToast") : t("connectedToast") });
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : t("connectError"));
+      const msg = err instanceof Error ? err.message : t("connectError");
+      setActionError(msg);
+      await loadAll().catch(() => undefined);
     } finally {
       setBusyServerId(null);
     }
   }
 
+  async function handleStartOAuth(serverId: string) {
+    if (busyServerId || oauthServerId) return;
+    setOauthServerId(serverId);
+    setActionError(null);
+    try {
+      const res = await apiClient.startMcpOAuth(serverId, { locale });
+      window.location.assign(res.authorizationUrl);
+    } catch (err) {
+      setOauthServerId(null);
+      setActionError(err instanceof Error ? err.message : t("oauthStartError"));
+    }
+  }
+
   async function handleDisconnect(serverId: string) {
-    if (busyServerId) return;
+    if (busyServerId || oauthServerId) return;
     setBusyServerId(serverId);
     setActionError(null);
     try {
@@ -175,7 +237,7 @@ export function McpSettingsDialog({
   }
 
   async function handleDelete(serverId: string) {
-    if (busyServerId) return;
+    if (busyServerId || oauthServerId) return;
     setBusyServerId(serverId);
     setActionError(null);
     try {
@@ -253,7 +315,7 @@ export function McpSettingsDialog({
                   dir="ltr"
                   value={slug}
                   disabled={creating}
-                  placeholder="my-mcp-server"
+                  placeholder="falak-mcp"
                   onChange={(event) => setSlug(event.target.value)}
                 />
               </Field>
@@ -265,9 +327,12 @@ export function McpSettingsDialog({
                 dir="ltr"
                 value={url}
                 disabled={creating}
-                placeholder="https://mcp.example.com/mcp"
+                placeholder="https://mcp.falak.demo.manova.space/mcp"
                 onChange={(event) => setUrl(event.target.value)}
               />
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t("urlHint")}
+              </p>
             </Field>
             <Field
               label={t("allowedToolsLabel")}
@@ -278,7 +343,7 @@ export function McpSettingsDialog({
                 dir="ltr"
                 value={allowedToolsRaw}
                 disabled={creating}
-                placeholder="search_docs, list_items"
+                placeholder="sales_day_closes, cash_position"
                 onChange={(event) => setAllowedToolsRaw(event.target.value)}
               />
             </Field>
@@ -351,6 +416,19 @@ export function McpSettingsDialog({
               const status = conn?.status ?? "disconnected";
               const isConnected = status === "connected";
               const isBusy = busyServerId === server.id;
+              const isRedirectingOAuth = oauthServerId === server.id;
+              const isActionLocked = isBusy || isRedirectingOAuth;
+              const isOAuth = conn?.authType === "oauth";
+              const needsOAuthReconnect =
+                status === "error" &&
+                (isOAuth ||
+                  Boolean(conn?.lastError?.includes("OAUTH_REQUIRED")));
+              const expandedTools = Boolean(expandedToolsByServer[server.id]);
+              const visibleTools = conn
+                ? expandedTools
+                  ? conn.discoveredTools
+                  : conn.discoveredTools.slice(0, 6)
+                : [];
 
               return (
                 <div
@@ -364,6 +442,11 @@ export function McpSettingsDialog({
                           {server.name}
                         </span>
                         <Badge variant="outline">{server.scope}</Badge>
+                        {conn?.authType ? (
+                          <Badge variant="outline">
+                            {t(`authBadges.${conn.authType}`)}
+                          </Badge>
+                        ) : null}
                         <Badge variant={connectionBadgeVariant(status)}>
                           {t(`statuses.${status}`)}
                         </Badge>
@@ -381,7 +464,7 @@ export function McpSettingsDialog({
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        disabled={isBusy}
+                        disabled={isActionLocked}
                         aria-label={t("delete")}
                         onClick={() => void handleDelete(server.id)}
                       >
@@ -401,28 +484,78 @@ export function McpSettingsDialog({
                   ) : null}
 
                   {conn && conn.discoveredTools.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs text-muted-foreground">
-                        {t("toolsCount", {
-                          count: conn.discoveredTools.length,
-                        })}
-                      </span>
-                      {conn.discoveredTools.slice(0, 6).map((tool) => (
-                        <Badge key={tool.name} variant="outline">
-                          {tool.name}
-                        </Badge>
-                      ))}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs text-muted-foreground">
+                          {t("toolsCount", {
+                            count: conn.discoveredTools.length,
+                          })}
+                        </span>
+                        {visibleTools.map((tool) => (
+                          <span
+                            key={tool.name}
+                            title={tool.description || tool.name}
+                          >
+                            <Badge variant="outline">{tool.name}</Badge>
+                          </span>
+                        ))}
+                      </div>
+                      {conn.discoveredTools.length > 6 ? (
+                        <div>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              setExpandedToolsByServer((prev) => ({
+                                ...prev,
+                                [server.id]: !prev[server.id],
+                              }))
+                            }
+                          >
+                            {expandedTools
+                              ? t("showLessTools")
+                              : t("showAllTools", {
+                                  count: conn.discoveredTools.length,
+                                })}
+                          </Button>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
 
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                    {!isConnected ? (
-                      <>
+                  {!isConnected ? (
+                    <div className="flex flex-col gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isActionLocked}
+                          onClick={() => void handleStartOAuth(server.id)}
+                        >
+                          {isRedirectingOAuth ? (
+                            <>
+                              <Spinner size="sm" decorative />
+                              <span>{t("redirectingOAuth")}</span>
+                            </>
+                          ) : (
+                            <>
+                              <LockIcon className="size-3.5" aria-hidden />
+                              <span>
+                                {needsOAuthReconnect
+                                  ? t("reconnectOAuth")
+                                  : t("signInOAuth")}
+                              </span>
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                         <Input
                           type="password"
                           dir="ltr"
                           value={tokenInputs[server.id] ?? ""}
-                          disabled={isBusy}
+                          disabled={isActionLocked}
                           placeholder={t("tokenPlaceholder")}
                           aria-label={t("tokenPlaceholder")}
                           className="min-w-0 flex-1"
@@ -436,8 +569,9 @@ export function McpSettingsDialog({
                         />
                         <Button
                           type="button"
+                          variant="outline"
                           size="sm"
-                          disabled={isBusy}
+                          disabled={isActionLocked}
                           onClick={() => void handleConnect(server.id)}
                         >
                           {isBusy ? (
@@ -446,19 +580,38 @@ export function McpSettingsDialog({
                             <span>{t("connect")}</span>
                           )}
                         </Button>
-                      </>
-                    ) : (
-                      <div className="flex items-center justify-between gap-2 sm:w-full">
-                        <span className="text-xs text-muted-foreground">
-                          {conn?.tokenHint
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-muted-foreground">
+                        {isOAuth
+                          ? conn?.tokenHint
+                            ? t("oauthHint", { hint: conn.tokenHint })
+                            : t("oauthHintNoToken")
+                          : conn?.tokenHint
                             ? t("tokenHint", { hint: conn.tokenHint })
                             : t("noCredentialHint")}
-                        </span>
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={isActionLocked}
+                          onClick={() => void handleConnect(server.id, true)}
+                        >
+                          {isBusy ? (
+                            <Spinner size="sm" decorative />
+                          ) : (
+                            <span>{t("refreshTools")}</span>
+                          )}
+                        </Button>
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
-                          disabled={isBusy}
+                          disabled={isActionLocked}
                           onClick={() => void handleDisconnect(server.id)}
                         >
                           {isBusy ? (
@@ -468,8 +621,8 @@ export function McpSettingsDialog({
                           )}
                         </Button>
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -28,6 +28,8 @@ import type {
   SourceCheckResponse,
   SourceManifest,
   SourceSummary,
+  StartMcpOAuthRequest,
+  StartMcpOAuthResponse,
   StartRunRequest,
   StartRunResponse,
   UpdatePageRequest,
@@ -513,6 +515,19 @@ export function connectMcpServer(
   );
 }
 
+export function startMcpOAuth(
+  serverId: string,
+  body: StartMcpOAuthRequest = { locale: "fa" },
+): Promise<StartMcpOAuthResponse> {
+  return apiFetch<StartMcpOAuthResponse>(
+    `/mcp/servers/${encodeURIComponent(serverId)}/oauth/start`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+}
+
 export function disconnectMcpServer(serverId: string): Promise<McpConnection> {
   return apiFetch<McpConnection>(
     `/mcp/servers/${encodeURIComponent(serverId)}/disconnect`,
@@ -569,6 +584,7 @@ export const apiClient = {
   createMcpServer,
   deleteMcpServer,
   connectMcpServer,
+  startMcpOAuth,
   disconnectMcpServer,
   listMcpConnections,
 };

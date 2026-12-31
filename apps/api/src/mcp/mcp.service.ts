@@ -1,14 +1,18 @@
 import {
   type ConnectMcpServerRequest,
   type CreateMcpServerRequest,
+  type McpAuthType,
   type McpConnection,
   type McpConnectionStatus,
   type McpDiscoveredTool,
+  type McpOAuthClientMetadata,
   type McpServer,
   type McpServerScope,
   type McpTransportType,
   type PermittedMcpTool,
   redactRecord,
+  type StartMcpOAuthRequest,
+  type StartMcpOAuthResponse,
   type ToolPermission,
   type UpsertToolPermissionRequest,
 } from "@buildup/shared";
@@ -21,7 +25,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from "@nestjs/common";
-import { and, asc, eq, or } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, or } from "drizzle-orm";
 
 import type { AuthenticatedUser } from "../auth/auth.types.js";
 import {
@@ -39,11 +43,23 @@ import {
   type McpServerRow,
   mcpConnections,
   mcpCredentials,
+  mcpOAuthStates,
   mcpServers,
   type ToolPermissionRow,
   toolPermissions,
 } from "../db/schema.js";
 import { withMcpClient } from "./mcp-client.util.js";
+import {
+  buildClientMetadata,
+  chooseDefaultScopes,
+  discoverOAuthMetadata,
+  exchangeAuthorizationCode,
+  generateOAuthState,
+  generatePkcePair,
+  MCP_OAUTH_STATE_TTL_MS,
+  refreshOAuthToken,
+  revokeOAuthToken,
+} from "./mcp-oauth.util.js";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -139,10 +155,17 @@ function toMcpConnection(
   meta?: {
     serverSlug?: string;
     serverName?: string;
+    authType?: McpAuthType;
     tokenHint?: string | null;
+    tokenExpiresAt?: Date | string | null;
+    oauthScopes?: string[] | null;
     hasCredential?: boolean;
   },
 ): McpConnection {
+  const tokenExpiresAt =
+    meta?.tokenExpiresAt instanceof Date
+      ? meta.tokenExpiresAt.toISOString()
+      : (meta?.tokenExpiresAt ?? null);
   return {
     id: row.id,
     serverId: row.serverId,
@@ -150,8 +173,13 @@ function toMcpConnection(
     ...(meta?.serverName ? { serverName: meta.serverName } : {}),
     userId: row.userId,
     status: row.status as McpConnectionStatus,
+    ...(meta?.authType ? { authType: meta.authType } : {}),
     hasCredential: meta?.hasCredential ?? Boolean(meta?.tokenHint),
     tokenHint: meta?.tokenHint ?? null,
+    ...(meta?.tokenExpiresAt !== undefined ? { tokenExpiresAt } : {}),
+    ...(meta?.oauthScopes !== undefined
+      ? { oauthScopes: meta.oauthScopes }
+      : {}),
     discoveredTools: row.discoveredTools ?? [],
     lastHealthCheckAt: row.lastHealthCheckAt?.toISOString() ?? null,
     lastError: row.lastError,
@@ -480,6 +508,447 @@ export class McpService {
     return { deleted: true, id: serverId };
   }
 
+  private buildSettingsRedirectUrl(
+    locale: string,
+    params: Record<string, string>,
+  ): string {
+    const safeLocale = locale === "en" ? "en" : "fa";
+    const url = new URL(
+      `${this.configService.publicAppUrl}/${safeLocale}/workspace/settings`,
+    );
+    url.searchParams.set("mcp", "1");
+    for (const [k, v] of Object.entries(params)) {
+      url.searchParams.set(k, v);
+    }
+    return url.toString();
+  }
+
+  private async resolveFreshAuthHeaders(
+    connectionId: string,
+    userId: string,
+    serverId: string,
+  ): Promise<{
+    rawToken?: string;
+    headers?: Record<string, string>;
+    credential?: McpCredentialRow;
+    authType?: McpAuthType;
+    tokenHint: string | null;
+    tokenExpiresAt: Date | null;
+    oauthScopes: string[] | null;
+    hasCredential: boolean;
+  }> {
+    const existingCred = await this.loadCredential(connectionId, userId);
+    if (!existingCred) {
+      return {
+        tokenHint: null,
+        tokenExpiresAt: null,
+        oauthScopes: null,
+        hasCredential: false,
+      };
+    }
+
+    const encKey = this.requireEncryptionKey();
+    const authType =
+      existingCred.authType === "oauth" ? "oauth" : ("token" as McpAuthType);
+    const headerName = sanitizeHeaderName(existingCred.authHeaderName);
+    let accessToken = decryptSecret(existingCred.encryptedToken, encKey);
+    let tokenHint = existingCred.tokenHint;
+    let tokenExpiresAt = existingCred.tokenExpiresAt;
+    let oauthScopes = existingCred.oauthScopes;
+
+    const refreshBufferMs = 60_000;
+    const isExpiring =
+      authType === "oauth" &&
+      tokenExpiresAt !== null &&
+      tokenExpiresAt.getTime() <= Date.now() + refreshBufferMs;
+
+    if (
+      isExpiring &&
+      existingCred.encryptedRefreshToken &&
+      existingCred.oauthTokenEndpoint
+    ) {
+      const refreshToken = decryptSecret(
+        existingCred.encryptedRefreshToken,
+        encKey,
+      );
+      const clientId =
+        existingCred.oauthClientId ??
+        buildClientMetadata(this.configService.publicAppUrl).client_id;
+      try {
+        const refreshed = await refreshOAuthToken({
+          tokenEndpoint: existingCred.oauthTokenEndpoint,
+          refreshToken,
+          clientId,
+          resource: existingCred.oauthResource,
+          allowPrivate: this.configService.allowPrivateMcpUrls,
+        });
+        accessToken = refreshed.accessToken;
+        tokenHint = maskApiKeyHint(accessToken);
+        tokenExpiresAt = refreshed.expiresIn
+          ? new Date(Date.now() + refreshed.expiresIn * 1000)
+          : null;
+        oauthScopes = refreshed.scopes ?? existingCred.oauthScopes;
+        const encryptedToken = encryptSecret(accessToken, encKey);
+        const encryptedRefreshToken = refreshed.refreshToken
+          ? encryptSecret(refreshed.refreshToken, encKey)
+          : existingCred.encryptedRefreshToken;
+        const now = new Date();
+        await this.dbService.db
+          .update(mcpCredentials)
+          .set({
+            encryptedToken,
+            encryptedRefreshToken,
+            tokenHint,
+            tokenExpiresAt,
+            oauthScopes,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(mcpCredentials.id, existingCred.id),
+              eq(mcpCredentials.userId, userId),
+            ),
+          );
+        logStructured("info", "mcp.oauth.token_refreshed", {
+          serverId,
+          userId,
+          connectionId,
+        });
+      } catch (err) {
+        const safeError = sanitizeMcpError(err, refreshToken);
+        await this.dbService.db
+          .update(mcpConnections)
+          .set({
+            status: "error",
+            lastError: "OAuth session expired; reconnect required.",
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(mcpConnections.id, connectionId),
+              eq(mcpConnections.userId, userId),
+            ),
+          );
+        logStructured("warn", "mcp.oauth.refresh_failed", {
+          serverId,
+          userId,
+          connectionId,
+          error: safeError,
+        });
+        throw new BadGatewayException(
+          "OAuth session expired; please reconnect this MCP server.",
+        );
+      }
+    }
+
+    return {
+      rawToken: accessToken,
+      headers: buildAuthHeaders(headerName, accessToken),
+      credential: existingCred,
+      authType,
+      tokenHint,
+      tokenExpiresAt,
+      oauthScopes,
+      hasCredential: true,
+    };
+  }
+
+  getClientMetadata(): McpOAuthClientMetadata {
+    return buildClientMetadata(this.configService.publicAppUrl);
+  }
+
+  async startOAuth(
+    user: AuthenticatedUser,
+    serverId: string,
+    dto: StartMcpOAuthRequest,
+  ): Promise<StartMcpOAuthResponse> {
+    const server = await this.findVisibleServer(user.id, serverId);
+    const encKey = this.requireEncryptionKey();
+
+    let metadata: Awaited<ReturnType<typeof discoverOAuthMetadata>>;
+    try {
+      metadata = await discoverOAuthMetadata(server.url, {
+        allowPrivate: this.configService.allowPrivateMcpUrls,
+      });
+    } catch (err) {
+      throw new BadGatewayException(
+        err instanceof Error
+          ? err.message
+          : "Failed to discover OAuth metadata for MCP server",
+      );
+    }
+
+    const clientMetadata = buildClientMetadata(this.configService.publicAppUrl);
+    const redirectUri = clientMetadata.redirect_uris[0] as string;
+    const scopes = chooseDefaultScopes(metadata.scopesSupported, dto.scopes);
+    const pkce = generatePkcePair();
+    const state = generateOAuthState();
+    const expiresAt = new Date(Date.now() + MCP_OAUTH_STATE_TTL_MS);
+
+    await this.dbService.db.insert(mcpOAuthStates).values({
+      state,
+      userId: user.id,
+      serverId: server.id,
+      locale: dto.locale === "en" ? "en" : "fa",
+      codeVerifierEncrypted: encryptSecret(pkce.codeVerifier, encKey),
+      authorizationServer: metadata.authorizationServer,
+      tokenEndpoint: metadata.tokenEndpoint,
+      revocationEndpoint: metadata.revocationEndpoint,
+      resource: metadata.resource,
+      clientId: clientMetadata.client_id,
+      redirectUri,
+      scopes,
+      expiresAt,
+    });
+
+    const authUrl = new URL(metadata.authorizationEndpoint);
+    authUrl.searchParams.set("response_type", "code");
+    authUrl.searchParams.set("client_id", clientMetadata.client_id);
+    authUrl.searchParams.set("redirect_uri", redirectUri);
+    authUrl.searchParams.set("code_challenge", pkce.codeChallenge);
+    authUrl.searchParams.set("code_challenge_method", pkce.codeChallengeMethod);
+    authUrl.searchParams.set("state", state);
+    authUrl.searchParams.set("resource", metadata.resource);
+    if (scopes.length > 0) {
+      authUrl.searchParams.set("scope", scopes.join(" "));
+    }
+
+    logStructured("info", "mcp.oauth.started", {
+      serverId: server.id,
+      serverSlug: server.slug,
+      userId: user.id,
+      authorizationServer: metadata.authorizationServer,
+    });
+
+    return {
+      authorizationUrl: authUrl.toString(),
+      expiresAt: expiresAt.toISOString(),
+      scopes,
+    };
+  }
+
+  async handleOAuthCallback(query: {
+    code?: string;
+    state?: string;
+    error?: string;
+    errorDescription?: string;
+  }): Promise<string> {
+    const rawState = query.state?.trim();
+    if (!rawState) {
+      return this.buildSettingsRedirectUrl("fa", {
+        mcpOAuth: "error",
+        reason: "missing_state",
+      });
+    }
+
+    const now = new Date();
+    const [oauthState] = await this.dbService.db
+      .update(mcpOAuthStates)
+      .set({ consumedAt: now })
+      .where(
+        and(
+          eq(mcpOAuthStates.state, rawState),
+          isNull(mcpOAuthStates.consumedAt),
+          gt(mcpOAuthStates.expiresAt, now),
+        ),
+      )
+      .returning();
+
+    if (!oauthState) {
+      return this.buildSettingsRedirectUrl("fa", {
+        mcpOAuth: "error",
+        reason: "invalid_or_expired_state",
+      });
+    }
+
+    const locale = oauthState.locale === "en" ? "en" : "fa";
+    if (query.error) {
+      return this.buildSettingsRedirectUrl(locale, {
+        mcpOAuth: "error",
+        reason: query.error.slice(0, 64),
+      });
+    }
+
+    const code = query.code?.trim();
+    if (!code) {
+      return this.buildSettingsRedirectUrl(locale, {
+        mcpOAuth: "error",
+        reason: "missing_code",
+      });
+    }
+
+    let server: McpServerRow;
+    try {
+      server = await this.findVisibleServer(
+        oauthState.userId,
+        oauthState.serverId,
+      );
+    } catch {
+      return this.buildSettingsRedirectUrl(locale, {
+        mcpOAuth: "error",
+        reason: "server_not_found",
+      });
+    }
+
+    const encKey = this.requireEncryptionKey();
+    const codeVerifier = decryptSecret(
+      oauthState.codeVerifierEncrypted,
+      encKey,
+    );
+
+    let tokens: Awaited<ReturnType<typeof exchangeAuthorizationCode>>;
+    try {
+      tokens = await exchangeAuthorizationCode({
+        tokenEndpoint: oauthState.tokenEndpoint,
+        code,
+        codeVerifier,
+        redirectUri: oauthState.redirectUri,
+        clientId: oauthState.clientId,
+        resource: oauthState.resource,
+        allowPrivate: this.configService.allowPrivateMcpUrls,
+      });
+    } catch (err) {
+      const safeError = sanitizeMcpError(err);
+      logStructured("warn", "mcp.oauth.exchange_failed", {
+        serverId: server.id,
+        serverSlug: server.slug,
+        userId: oauthState.userId,
+        error: safeError,
+      });
+      return this.buildSettingsRedirectUrl(locale, {
+        mcpOAuth: "error",
+        server: server.slug,
+        reason: "token_exchange_failed",
+      });
+    }
+
+    const [connection] = await this.dbService.db
+      .insert(mcpConnections)
+      .values({
+        serverId: server.id,
+        userId: oauthState.userId,
+        status: "disconnected",
+        discoveredTools: [],
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [mcpConnections.serverId, mcpConnections.userId],
+        set: { updatedAt: now },
+      })
+      .returning();
+
+    if (!connection) {
+      return this.buildSettingsRedirectUrl(locale, {
+        mcpOAuth: "error",
+        server: server.slug,
+        reason: "connection_failed",
+      });
+    }
+
+    const encryptedToken = encryptSecret(tokens.accessToken, encKey);
+    const encryptedRefreshToken = tokens.refreshToken
+      ? encryptSecret(tokens.refreshToken, encKey)
+      : null;
+    const tokenHint = maskApiKeyHint(tokens.accessToken);
+    const tokenExpiresAt = tokens.expiresIn
+      ? new Date(Date.now() + tokens.expiresIn * 1000)
+      : null;
+    const oauthScopes = tokens.scopes ?? oauthState.scopes;
+
+    await this.dbService.db
+      .insert(mcpCredentials)
+      .values({
+        connectionId: connection.id,
+        userId: oauthState.userId,
+        authType: "oauth",
+        authHeaderName: "Authorization",
+        encryptedToken,
+        encryptedRefreshToken,
+        tokenExpiresAt,
+        oauthTokenEndpoint: oauthState.tokenEndpoint,
+        oauthRevocationEndpoint: oauthState.revocationEndpoint,
+        oauthResource: oauthState.resource,
+        oauthClientId: oauthState.clientId,
+        oauthScopes,
+        tokenHint,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: mcpCredentials.connectionId,
+        set: {
+          authType: "oauth",
+          authHeaderName: "Authorization",
+          encryptedToken,
+          encryptedRefreshToken,
+          tokenExpiresAt,
+          oauthTokenEndpoint: oauthState.tokenEndpoint,
+          oauthRevocationEndpoint: oauthState.revocationEndpoint,
+          oauthResource: oauthState.resource,
+          oauthClientId: oauthState.clientId,
+          oauthScopes,
+          tokenHint,
+          updatedAt: now,
+        },
+      });
+
+    try {
+      const listResult = await withMcpClient(
+        {
+          url: server.url,
+          transport: server.transport as McpTransportType,
+          headers: buildAuthHeaders("Authorization", tokens.accessToken),
+          allowPrivate: this.configService.allowPrivateMcpUrls,
+        },
+        (client) => client.listTools(),
+      );
+      const discoveredTools = filterAndSanitizeTools(
+        listResult.tools ?? [],
+        server.allowedTools,
+      );
+      const checkedAt = new Date();
+      await this.dbService.db
+        .update(mcpConnections)
+        .set({
+          status: "connected",
+          discoveredTools,
+          lastHealthCheckAt: checkedAt,
+          lastError: null,
+          updatedAt: checkedAt,
+        })
+        .where(eq(mcpConnections.id, connection.id));
+
+      logStructured("info", "mcp.oauth.connected", {
+        serverId: server.id,
+        serverSlug: server.slug,
+        userId: oauthState.userId,
+        toolCount: discoveredTools.length,
+      });
+
+      return this.buildSettingsRedirectUrl(locale, {
+        mcpOAuth: "connected",
+        server: server.slug,
+      });
+    } catch (err) {
+      const safeError = sanitizeMcpError(err, tokens.accessToken);
+      await this.dbService.db
+        .update(mcpConnections)
+        .set({
+          status: "error",
+          lastHealthCheckAt: new Date(),
+          lastError: safeError,
+          updatedAt: new Date(),
+        })
+        .where(eq(mcpConnections.id, connection.id));
+      return this.buildSettingsRedirectUrl(locale, {
+        mcpOAuth: "error",
+        server: server.slug,
+        reason: "tool_discovery_failed",
+      });
+    }
+  }
+
   async connectServer(
     user: AuthenticatedUser,
     serverId: string,
@@ -509,27 +978,40 @@ export class McpService {
     }
 
     let rawToken: string | undefined;
-    let authHeaderName = "Authorization";
+    let authType: McpAuthType | undefined;
     let tokenHint: string | null = null;
+    let tokenExpiresAt: Date | null = null;
+    let oauthScopes: string[] | null = null;
     let hasCredential = false;
+    let headers: Record<string, string> | undefined;
 
     if (dto.authToken) {
-      authHeaderName = sanitizeHeaderName(dto.authHeaderName);
+      const authHeaderName = sanitizeHeaderName(dto.authHeaderName);
       rawToken = dto.authToken;
+      authType = "token";
       const encryptedToken = encryptSecret(
         rawToken,
         this.requireEncryptionKey(),
       );
       tokenHint = maskApiKeyHint(rawToken);
       hasCredential = true;
+      headers = buildAuthHeaders(authHeaderName, rawToken);
 
       await this.dbService.db
         .insert(mcpCredentials)
         .values({
           connectionId: connection.id,
           userId: user.id,
+          authType: "token",
           authHeaderName,
           encryptedToken,
+          encryptedRefreshToken: null,
+          tokenExpiresAt: null,
+          oauthTokenEndpoint: null,
+          oauthRevocationEndpoint: null,
+          oauthResource: null,
+          oauthClientId: null,
+          oauthScopes: null,
           tokenHint,
           createdAt: now,
           updatedAt: now,
@@ -537,28 +1019,34 @@ export class McpService {
         .onConflictDoUpdate({
           target: mcpCredentials.connectionId,
           set: {
+            authType: "token",
             authHeaderName,
             encryptedToken,
+            encryptedRefreshToken: null,
+            tokenExpiresAt: null,
+            oauthTokenEndpoint: null,
+            oauthRevocationEndpoint: null,
+            oauthResource: null,
+            oauthClientId: null,
+            oauthScopes: null,
             tokenHint,
             updatedAt: now,
           },
         });
     } else {
-      const existingCred = await this.loadCredential(connection.id, user.id);
-      if (existingCred) {
-        authHeaderName = sanitizeHeaderName(existingCred.authHeaderName);
-        rawToken = decryptSecret(
-          existingCred.encryptedToken,
-          this.requireEncryptionKey(),
-        );
-        tokenHint = existingCred.tokenHint;
-        hasCredential = true;
-      }
+      const resolved = await this.resolveFreshAuthHeaders(
+        connection.id,
+        user.id,
+        server.id,
+      );
+      rawToken = resolved.rawToken;
+      headers = resolved.headers;
+      authType = resolved.authType;
+      tokenHint = resolved.tokenHint;
+      tokenExpiresAt = resolved.tokenExpiresAt;
+      oauthScopes = resolved.oauthScopes;
+      hasCredential = resolved.hasCredential;
     }
-
-    const headers = rawToken
-      ? buildAuthHeaders(authHeaderName, rawToken)
-      : undefined;
 
     try {
       const listResult = await withMcpClient(
@@ -604,11 +1092,28 @@ export class McpService {
       return toMcpConnection(updated ?? connection, {
         serverSlug: server.slug,
         serverName: server.name,
+        ...(authType ? { authType } : {}),
         hasCredential,
         tokenHint,
+        tokenExpiresAt,
+        oauthScopes,
       });
     } catch (err) {
-      const safeError = sanitizeMcpError(err, rawToken);
+      let safeError = sanitizeMcpError(err, rawToken);
+      if (
+        !hasCredential &&
+        (/\b401\b/.test(safeError) || /unauthorized/i.test(safeError))
+      ) {
+        const hasOAuth = await discoverOAuthMetadata(server.url, {
+          allowPrivate: this.configService.allowPrivateMcpUrls,
+        })
+          .then(() => true)
+          .catch(() => false);
+        if (hasOAuth) {
+          safeError =
+            "OAUTH_REQUIRED: This server requires OAuth sign-in. Use Sign in with OAuth.";
+        }
+      }
       const checkedAt = new Date();
 
       await this.dbService.db
@@ -663,6 +1168,29 @@ export class McpService {
       throw new NotFoundException("MCP connection not found");
     }
 
+    const existingCred = await this.loadCredential(row.connection.id, userId);
+    if (
+      existingCred?.authType === "oauth" &&
+      existingCred.oauthRevocationEndpoint
+    ) {
+      const encKey = this.requireEncryptionKey();
+      const clientId =
+        existingCred.oauthClientId ??
+        buildClientMetadata(this.configService.publicAppUrl).client_id;
+      const tokenToRevoke = existingCred.encryptedRefreshToken
+        ? decryptSecret(existingCred.encryptedRefreshToken, encKey)
+        : decryptSecret(existingCred.encryptedToken, encKey);
+      await revokeOAuthToken({
+        revocationEndpoint: existingCred.oauthRevocationEndpoint,
+        token: tokenToRevoke,
+        clientId,
+        tokenTypeHint: existingCred.encryptedRefreshToken
+          ? "refresh_token"
+          : "access_token",
+        allowPrivate: this.configService.allowPrivateMcpUrls,
+      });
+    }
+
     const now = new Date();
     const updated = await this.dbService.db.transaction(async (tx) => {
       await tx
@@ -713,7 +1241,10 @@ export class McpService {
         serverSlug: mcpServers.slug,
         serverName: mcpServers.name,
         credentialId: mcpCredentials.id,
+        authType: mcpCredentials.authType,
         tokenHint: mcpCredentials.tokenHint,
+        tokenExpiresAt: mcpCredentials.tokenExpiresAt,
+        oauthScopes: mcpCredentials.oauthScopes,
       })
       .from(mcpConnections)
       .innerJoin(mcpServers, eq(mcpServers.id, mcpConnections.serverId))
@@ -731,8 +1262,13 @@ export class McpService {
       toMcpConnection(row.connection, {
         serverSlug: row.serverSlug,
         serverName: row.serverName,
+        ...(row.authType === "oauth" || row.authType === "token"
+          ? { authType: row.authType }
+          : {}),
         hasCredential: Boolean(row.credentialId),
         tokenHint: row.tokenHint,
+        tokenExpiresAt: row.tokenExpiresAt,
+        oauthScopes: row.oauthScopes,
       }),
     );
   }
@@ -921,18 +1457,11 @@ export class McpService {
       );
     }
 
-    const credential = await this.loadCredential(connection.id, userId);
-    let rawToken: string | undefined;
-    let headers: Record<string, string> | undefined;
-
-    if (credential) {
-      const headerName = sanitizeHeaderName(credential.authHeaderName);
-      rawToken = decryptSecret(
-        credential.encryptedToken,
-        this.requireEncryptionKey(),
-      );
-      headers = buildAuthHeaders(headerName, rawToken);
-    }
+    const { rawToken, headers } = await this.resolveFreshAuthHeaders(
+      connection.id,
+      userId,
+      server.id,
+    );
 
     const startedAt = Date.now();
     try {

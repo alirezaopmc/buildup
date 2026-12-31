@@ -29,7 +29,11 @@ import {
 } from "../src/llm/model-provider.js";
 import { createLiveWorkerTools } from "../src/tools/live-tools.js";
 import { WorkerToolRegistry } from "../src/tools/registry.js";
-import { AgentWorkerService } from "../src/worker/agent-worker.service.js";
+import {
+  AgentWorkerService,
+  buildSystemMessage,
+  normalizeMcpJsonSchema,
+} from "../src/worker/agent-worker.service.js";
 
 const DATABASE_URL =
   process.env.DATABASE_URL ??
@@ -1146,5 +1150,56 @@ describe("Phase 1 agent-worker primitives", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it("forwards normalized MCP JSON Schema and prioritizes connected MCP tools in system prompt", () => {
+    const schema = normalizeMcpJsonSchema({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      properties: {
+        mode: { type: "string", enum: ["list", "summary", "tips_balances"] },
+        site_id: { type: "string" },
+      },
+      required: ["mode"],
+    });
+    expect(schema.$schema).toBeUndefined();
+    expect(schema.type).toBe("object");
+    expect(Object.keys(schema.properties as Record<string, unknown>)).toEqual([
+      "mode",
+      "site_id",
+    ]);
+
+    const registry = new WorkerToolRegistry(repo).cloneWithExtraTools([
+      {
+        id: "mcp.falak.sales_day_closes",
+        name: "mcp.falak.sales_day_closes",
+        description: "Read daily sales closes or tip pool balances",
+        source: "mcp",
+        tier: "read",
+        timeoutMs: 20_000,
+        inputSchema: z.record(z.string(), z.unknown()),
+        rawParameters: schema,
+        execute: async () => ({}),
+      },
+    ]);
+    const toolDescriptor = registry
+      .toOpenAiTools()
+      .find((t) => t.function.name === "mcp.falak.sales_day_closes");
+    expect(toolDescriptor?.function.parameters).toEqual(schema);
+
+    const sysMsg = buildSystemMessage(null, [
+      {
+        fullName: "mcp.falak.sales_day_closes",
+        serverId: randomUUID(),
+        serverSlug: "falak",
+        toolName: "sales_day_closes",
+        description: "Read daily sales closes or tip pool balances",
+        inputSchema: schema,
+        requireApproval: false,
+      },
+    ]);
+    const content = String(sysMsg.content);
+    expect(content).toContain("0. CONNECTED MCP FAST PATH");
+    expect(content).toContain("mcp.falak.sales_day_closes");
+    expect(content).toContain("tip pool balances");
   });
 });

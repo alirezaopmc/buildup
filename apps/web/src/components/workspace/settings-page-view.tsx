@@ -9,16 +9,77 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  toast,
 } from "@manovaspace/ui";
 import { BoltIcon, SlidersIcon } from "@manovaspace/ui/icons";
+import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 
-import { Link } from "@/i18n/navigation";
+import { Link, usePathname, useRouter } from "@/i18n/navigation";
 
 import { LlmSettingsForm } from "./llm-settings-form";
 import { McpSettingsDialog } from "./mcp-settings-dialog";
 import { useWorkspace } from "./workspace-context";
+
+function McpQuerySync({
+  onOpenMcp,
+}: {
+  onOpenMcp: (initialServerUrl: string | null) => void;
+}) {
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const tMcp = useTranslations("mcpSettings");
+  const handledRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const mcpParam = searchParams.get("mcp");
+    const oauthStatus = searchParams.get("mcpOAuth");
+    const serverSlug = searchParams.get("server");
+    const reason = searchParams.get("reason");
+    const connectMcp = searchParams.get("connectMcp");
+
+    if (!mcpParam && !oauthStatus && !connectMcp) {
+      return;
+    }
+
+    const signature = searchParams.toString();
+    if (handledRef.current === signature) {
+      return;
+    }
+    handledRef.current = signature;
+
+    onOpenMcp(connectMcp?.trim() || null);
+
+    if (oauthStatus === "connected") {
+      toast({
+        title: tMcp("oauthConnectedToast", {
+          server: serverSlug ?? "MCP",
+        }),
+      });
+    } else if (oauthStatus === "error") {
+      toast({
+        variant: "destructive",
+        title: tMcp("oauthErrorToast", {
+          reason: reason ?? "error",
+        }),
+      });
+    }
+
+    if (oauthStatus || connectMcp) {
+      const nextParams = new URLSearchParams(searchParams.toString());
+      nextParams.delete("mcpOAuth");
+      nextParams.delete("server");
+      nextParams.delete("reason");
+      nextParams.delete("connectMcp");
+      const qs = nextParams.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    }
+  }, [onOpenMcp, pathname, router, searchParams, tMcp]);
+
+  return null;
+}
 
 export function SettingsPageView() {
   const tSettings = useTranslations("settingsPage");
@@ -27,9 +88,21 @@ export function SettingsPageView() {
 
   const [llmSettings, setLlmSettings] = useState<UserLlmSettings | null>(null);
   const [mcpOpen, setMcpOpen] = useState(false);
+  const [initialMcpUrl, setInitialMcpUrl] = useState<string | null>(null);
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
+      <Suspense fallback={null}>
+        <McpQuerySync
+          onOpenMcp={(url) => {
+            if (url) {
+              setInitialMcpUrl(url);
+            }
+            setMcpOpen(true);
+          }}
+        />
+      </Suspense>
+
       <div className="flex flex-col gap-1">
         <h2 className="text-lg font-semibold text-foreground">
           {tSettings("title")}
@@ -122,7 +195,16 @@ export function SettingsPageView() {
         </CardContent>
       </Card>
 
-      <McpSettingsDialog open={mcpOpen} onOpenChange={setMcpOpen} />
+      <McpSettingsDialog
+        open={mcpOpen}
+        onOpenChange={(nextOpen) => {
+          setMcpOpen(nextOpen);
+          if (!nextOpen) {
+            setInitialMcpUrl(null);
+          }
+        }}
+        initialServerUrl={initialMcpUrl}
+      />
     </div>
   );
 }
