@@ -953,14 +953,17 @@ export function AgenticChatView() {
           break;
         }
 
-        case "RUN_ERROR":
+        case "RUN_ERROR": {
           reachedTerminal = true;
+          const isCancelled = envelope.value?.reason === "cancelled";
           setActiveRun((prev) =>
             prev && prev.id === envelope.runId
               ? {
                   ...prev,
-                  status: "failed",
-                  error: { message: envelope.message ?? t("errors.runFailed") },
+                  status: isCancelled ? "cancelled" : "failed",
+                  error: isCancelled
+                    ? null
+                    : { message: envelope.message ?? t("errors.runFailed") },
                 }
               : prev,
           );
@@ -971,12 +974,15 @@ export function AgenticChatView() {
                 : item,
             ),
           );
-          setStreamError(envelope.message ?? t("errors.runFailed"));
+          setStreamError(
+            isCancelled ? null : (envelope.message ?? t("errors.runFailed")),
+          );
           if (selectedIdRef.current) {
             void refreshMessages(selectedIdRef.current);
           }
           void refreshInterrupts(envelope.runId);
           break;
+        }
 
         case "CUSTOM": {
           const eventName = envelope.name ?? "";
@@ -1365,13 +1371,47 @@ export function AgenticChatView() {
     setActionError(null);
     try {
       const res = await cancelRun(activeRun.id);
-      setActiveRun((prev) => (prev ? { ...prev, status: res.status } : prev));
-      setConversations((prev) =>
-        prev.map((item) =>
-          item.id === selectedId ? { ...item, activeRunId: null } : item,
-        ),
-      );
-      toast({ title: t("run.cancelledToast") });
+      const requestedAt =
+        activeRun.cancelRequestedAt ?? new Date().toISOString();
+      if (res.status === "cancelled") {
+        setActiveRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: "cancelled",
+                cancelRequestedAt: prev.cancelRequestedAt ?? requestedAt,
+                error: null,
+              }
+            : prev,
+        );
+        setConversations((prev) =>
+          prev.map((item) =>
+            item.id === selectedId && item.activeRunId === activeRun.id
+              ? { ...item, activeRunId: null }
+              : item,
+          ),
+        );
+        setStreamError(null);
+        void refreshInterrupts(activeRun.id);
+        toast({ title: t("run.cancelledDoneToast") });
+      } else {
+        setActiveRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: res.status,
+                cancelRequestedAt: prev.cancelRequestedAt ?? requestedAt,
+              }
+            : prev,
+        );
+        if (
+          streamStateRef.current === "error" ||
+          streamStateRef.current === "idle"
+        ) {
+          setStreamNonce((prev) => prev + 1);
+        }
+        toast({ title: t("run.cancelledToast") });
+      }
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : t("errors.cancelRun"),
@@ -1398,6 +1438,15 @@ export function AgenticChatView() {
           .then((detail) => {
             if (activeRunIdRef.current === currentRunId) {
               setActiveRun(detail);
+              if (!isActiveRunStatus(detail.status)) {
+                setConversations((prev) =>
+                  prev.map((item) =>
+                    item.activeRunId === detail.id
+                      ? { ...item, activeRunId: null }
+                      : item,
+                  ),
+                );
+              }
             }
           })
           .catch(() => {});
@@ -1482,6 +1531,9 @@ export function AgenticChatView() {
     (item) => item.id === selectedId,
   );
   const runIsActive = isActiveRunStatus(activeRun?.status);
+  const runIsCancelling = Boolean(
+    runIsActive && (cancellingRun || activeRun?.cancelRequestedAt),
+  );
   const liveTool = runIsActive ? liveTools.at(-1) : undefined;
   const savedTool = useMemo(() => latestSavedTool(messages), [messages]);
   const isEmptyThread =
@@ -1717,15 +1769,20 @@ export function AgenticChatView() {
                     </div>
                   </div>
                 ) : runIsActive &&
-                  liveTool?.status !== "running" &&
-                  pendingInterrupts.length === 0 ? (
+                  (runIsCancelling ||
+                    (liveTool?.status !== "running" &&
+                      pendingInterrupts.length === 0)) ? (
                   <div className="flex items-center gap-3">
                     <div className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-card text-primary">
                       <BoltIcon className="size-3.5" aria-hidden />
                     </div>
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
                       <Spinner size="sm" decorative />
-                      <span>{t("run.thinking")}</span>
+                      <span>
+                        {runIsCancelling
+                          ? t("run.cancelling")
+                          : t("run.thinking")}
+                      </span>
                     </div>
                   </div>
                 ) : null}
@@ -1790,6 +1847,20 @@ export function AgenticChatView() {
                 ) : null}
               </>
             )}
+
+            {activeRun?.status === "cancelled" && !streamError ? (
+              <Alert variant="default">
+                <div className="flex items-center gap-2.5">
+                  <InformationCircleIcon
+                    className="size-4 shrink-0"
+                    aria-hidden
+                  />
+                  <AlertDescription className="min-w-0 flex-1">
+                    {t("run.cancelledNotice")}
+                  </AlertDescription>
+                </div>
+              </Alert>
+            ) : null}
 
             {activeRun?.status === "failed" || streamError ? (
               <Alert variant="destructive">
@@ -1937,12 +2008,12 @@ export function AgenticChatView() {
                   type="button"
                   variant="destructive"
                   size="icon-sm"
-                  disabled={cancellingRun}
-                  aria-label={cancellingRun ? t("run.cancelling") : t("stop")}
-                  title={cancellingRun ? t("run.cancelling") : t("stop")}
+                  disabled={runIsCancelling}
+                  aria-label={runIsCancelling ? t("run.cancelling") : t("stop")}
+                  title={runIsCancelling ? t("run.cancelling") : t("stop")}
                   onClick={() => void handleCancelRun()}
                 >
-                  {cancellingRun ? (
+                  {runIsCancelling ? (
                     <Spinner size="sm" decorative />
                   ) : (
                     <svg

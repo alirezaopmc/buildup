@@ -489,6 +489,8 @@
       "cancel": "Cancel run",
       "cancelling": "Cancelling...",
       "cancelledToast": "Cancellation requested.",
+      "cancelledDoneToast": "Run cancelled.",
+      "cancelledNotice": "This run was cancelled.",
       "statuses": {
         "queued": "Queued",
         "running": "Running",
@@ -531,6 +533,7 @@
       "errorTitle": "Could not submit response",
       "submitError": "Failed to submit your response. Please try again.",
       "secretSubmitError": "Failed to deliver secret securely.",
+      "sessionUnavailableError": "The browser session is no longer active. Please retry your request to start a fresh session.",
       "cancelError": "Failed to cancel request.",
       "answerRequired": "Please enter an answer.",
       "choiceRequired": "Please choose an option.",

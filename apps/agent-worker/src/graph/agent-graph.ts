@@ -45,9 +45,17 @@ export const AgentGraphState = Annotation.Root({
     reducer: (_left, right) => right,
     default: () => null,
   }),
-  autoLoginAttempted: Annotation<boolean>({
-    reducer: (_left, right) => right,
-    default: () => false,
+  autoLoginAttemptedKeys: Annotation<string[]>({
+    reducer: (left, right) => {
+      const merged = new Set(left);
+      for (const key of right) {
+        if (key) {
+          merged.add(key);
+        }
+      }
+      return [...merged];
+    },
+    default: () => [],
   }),
   currentGoal: Annotation<string>({
     reducer: (_left, right) => right,
@@ -85,6 +93,7 @@ export type SavedSourceCredentialDeliveryResult =
       delivered: false;
       reason: "no_credentials" | "error";
       error?: string;
+      statusCode?: number;
     }
   | {
       delivered: true;
@@ -103,6 +112,10 @@ export interface AgentGraphDeps {
   checkpointer: PostgresSaver;
   maxToolIterations: number;
   getSignal: (runId: string) => AbortSignal;
+  resolveSourceByUrl?: (params: {
+    userId: string;
+    browserSessionId: string;
+  }) => Promise<{ id: string } | null>;
   deliverSavedSourceCredentials?: (params: {
     userId: string;
     sourceId: string;
@@ -112,6 +125,33 @@ export interface AgentGraphDeps {
     submitSelector?: string;
     signal: AbortSignal;
   }) => Promise<SavedSourceCredentialDeliveryResult>;
+  saveSourceAuthState?: (params: {
+    userId: string;
+    sourceId: string;
+    browserSessionId: string;
+    signal: AbortSignal;
+  }) => Promise<void>;
+}
+
+function isUnavailableSessionDeliveryError(result: {
+  error?: string;
+  statusCode?: number;
+}): boolean {
+  if (
+    result.statusCode === 404 ||
+    result.statusCode === 409 ||
+    result.statusCode === 410 ||
+    result.statusCode === 503
+  ) {
+    return true;
+  }
+  const msg = result.error ?? "";
+  return (
+    /session not found/i.test(msg) ||
+    /cannot accept secret fill/i.test(msg) ||
+    /no assigned worker/i.test(msg) ||
+    /econnrefused|fetch failed/i.test(msg)
+  );
 }
 
 function messageText(msg: BaseMessage | undefined): string {
@@ -410,6 +450,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
     }
 
     let nextBrowserSessionId = state.activeBrowserSessionId;
+    let nextSourceId = state.sourceId;
     const toolMessages: ToolMessage[] = [];
     for (let idx = 0; idx < lastMessage.tool_calls.length; idx += 1) {
       await assertNotCancelled(state.runId);
@@ -436,12 +477,27 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           runId: state.runId,
           conversationId: state.conversationId,
           activeBrowserSessionId: nextBrowserSessionId,
+          sourceId: nextSourceId,
           userId: state.userId,
           toolName: call.name,
           idempotencyKey,
           rawArgs: call.args ?? {},
           signal,
         });
+
+        if (
+          call.name === "workspace.add_source" &&
+          res.output.source &&
+          typeof res.output.source === "object"
+        ) {
+          const addedSource = res.output.source as Record<string, unknown>;
+          if (
+            typeof addedSource.id === "string" &&
+            addedSource.id.trim().length > 0
+          ) {
+            nextSourceId = addedSource.id.trim();
+          }
+        }
 
         if (
           call.name === "browser.open" &&
@@ -504,6 +560,13 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           }),
         );
       } catch (err) {
+        if (
+          err instanceof RunCancelledError ||
+          signal.aborted ||
+          (await deps.repository.isCancelRequested(state.runId))
+        ) {
+          throw new RunCancelledError();
+        }
         const errMessage = err instanceof Error ? err.message : String(err);
         await deps.repository.appendEvent(
           state.conversationId,
@@ -528,6 +591,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
     return {
       messages: toolMessages,
       activeBrowserSessionId: nextBrowserSessionId,
+      sourceId: nextSourceId,
       completedSteps: [`tools_${state.iteration}`],
     };
   };
@@ -557,15 +621,39 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
       state.activeBrowserSessionId,
     );
 
-    let autoLoginAttempted = state.autoLoginAttempted;
+    let effectiveSourceId = state.sourceId;
+    const attemptedKeysToAdd: string[] = [];
     if (
       call.name === "user.request_credential" &&
-      state.sourceId &&
-      !state.autoLoginAttempted &&
+      !effectiveSourceId &&
       mapped.browserSessionId &&
+      deps.resolveSourceByUrl
+    ) {
+      const resolved = await deps
+        .resolveSourceByUrl({
+          userId: state.userId,
+          browserSessionId: mapped.browserSessionId,
+        })
+        .catch(() => null);
+      if (resolved?.id) {
+        effectiveSourceId = resolved.id;
+      }
+    }
+
+    const attemptKey =
+      mapped.browserSessionId && effectiveSourceId
+        ? `${mapped.browserSessionId}:${effectiveSourceId}`
+        : null;
+
+    if (
+      call.name === "user.request_credential" &&
+      effectiveSourceId &&
+      mapped.browserSessionId &&
+      attemptKey &&
+      !state.autoLoginAttemptedKeys.includes(attemptKey) &&
       deps.deliverSavedSourceCredentials
     ) {
-      autoLoginAttempted = true;
+      attemptedKeysToAdd.push(attemptKey);
       const callArgs =
         typeof call.args === "object" && call.args !== null
           ? (call.args as Record<string, unknown>)
@@ -582,7 +670,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
       );
       const delivery = await deps.deliverSavedSourceCredentials({
         userId: state.userId,
-        sourceId: state.sourceId,
+        sourceId: effectiveSourceId,
         browserSessionId: mapped.browserSessionId,
         usernameSelector: asNonEmptyString(callArgs.usernameSelector),
         passwordSelector: asNonEmptyString(callArgs.passwordSelector),
@@ -616,7 +704,8 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
               content: JSON.stringify(output),
             }),
           ],
-          autoLoginAttempted: true,
+          sourceId: effectiveSourceId,
+          autoLoginAttemptedKeys: attemptedKeysToAdd,
           pendingInterruptId: null,
           status: "running",
           completedSteps: ["source_auto_login_ok"],
@@ -649,7 +738,8 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
               content: JSON.stringify(output),
             }),
           ],
-          autoLoginAttempted: true,
+          sourceId: effectiveSourceId,
+          autoLoginAttemptedKeys: attemptedKeysToAdd,
           pendingInterruptId: null,
           status: "running",
           completedSteps: ["source_auto_login_otp"],
@@ -681,6 +771,27 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
             error: delivery.error ?? "Auto-login delivery failed",
           },
         );
+        if (isUnavailableSessionDeliveryError(delivery)) {
+          return {
+            messages: [
+              new ToolMessage({
+                tool_call_id: toolCallId,
+                name: call.name,
+                content: JSON.stringify({
+                  usedSavedCredentials: false,
+                  error: "SESSION_UNAVAILABLE",
+                  note: "The active browser session is no longer available. Call browser.open with the target URL to start a fresh browser session; saved source credentials will be submitted automatically when needed.",
+                }),
+              }),
+            ],
+            sourceId: effectiveSourceId,
+            activeBrowserSessionId: null,
+            autoLoginAttemptedKeys: attemptedKeysToAdd,
+            pendingInterruptId: null,
+            status: "running",
+            completedSteps: ["source_auto_login_session_unavailable"],
+          };
+        }
       } else {
         await deps.repository.appendEvent(
           state.conversationId,
@@ -695,6 +806,7 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
       }
     }
 
+    await assertNotCancelled(state.runId);
     const { interrupt: dbInterrupt, created } =
       await deps.repository.findOrCreatePendingInterrupt({
         runId: state.runId,
@@ -745,6 +857,23 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
         : { value: resumePayload },
     );
 
+    if (
+      deps.saveSourceAuthState &&
+      effectiveSourceId &&
+      mapped.browserSessionId &&
+      (mapped.type === "credential" || mapped.type === "otp") &&
+      safeResume.outcome === "authentication_success"
+    ) {
+      await deps
+        .saveSourceAuthState({
+          userId: state.userId,
+          sourceId: effectiveSourceId,
+          browserSessionId: mapped.browserSessionId,
+          signal,
+        })
+        .catch(() => undefined);
+    }
+
     return {
       messages: [
         new ToolMessage({
@@ -753,7 +882,8 @@ export function buildAgentGraph(deps: AgentGraphDeps) {
           content: JSON.stringify(safeResume),
         }),
       ],
-      autoLoginAttempted,
+      sourceId: effectiveSourceId,
+      autoLoginAttemptedKeys: attemptedKeysToAdd,
       pendingInterruptId: null,
       status: "running",
       completedSteps: [`interrupt_${dbInterrupt.id}`],

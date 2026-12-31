@@ -40,6 +40,9 @@ export const BrowserActionTypeSchema = z.enum([
   "switch_page",
   "close_page",
   "request_user_control",
+  "list_network_endpoints",
+  "extract_table",
+  "fetch_json",
 ]);
 export type BrowserActionType = z.infer<typeof BrowserActionTypeSchema>;
 
@@ -116,6 +119,25 @@ export const RequestUserControlPayloadSchema = z.object({
   reason: z.string().max(500).optional(),
 });
 
+export const ListNetworkEndpointsPayloadSchema = z.object({
+  sameOriginOnly: z.boolean().optional().default(true),
+  pathPrefix: z.string().min(1).max(256).optional(),
+});
+
+export const ExtractTablePayloadSchema = z.object({
+  selector: z.string().min(1).max(500).optional(),
+  maxRows: z.number().int().positive().max(500).optional().default(200),
+  includeLinks: z.boolean().optional().default(false),
+});
+
+export const FetchJsonPayloadSchema = z.object({
+  url: z.string().min(1).max(2048),
+  query: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .optional(),
+  timeoutMs: z.number().int().positive().max(30_000).optional().default(15_000),
+});
+
 export const BrowserCommandSchema = z.object({
   sessionId: z.string().uuid(),
   commandId: z.string().min(1).max(128),
@@ -157,6 +179,7 @@ export type BrowserCommandResult = z.infer<typeof BrowserCommandResultSchema>;
 
 export const CreateBrowserSessionRequestSchema = z.object({
   initialUrl: z.string().min(1).max(2048).optional(),
+  sourceId: z.string().min(1).max(64).optional(),
   ttlSeconds: z.number().int().min(60).max(86_400).optional(),
   controlOwner: BrowserControlOwnerSchema.optional().default("agent"),
 });

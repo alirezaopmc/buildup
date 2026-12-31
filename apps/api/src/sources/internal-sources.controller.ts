@@ -2,6 +2,8 @@ import {
   CreateDynamicSourceRequestSchema,
   SaveSourceMapRequestSchema,
   type SourceManifest,
+  SourceQueryRequestSchema,
+  type SourceQueryResponse,
   type SourceSummary,
 } from "@buildup/shared";
 import {
@@ -22,6 +24,7 @@ import { z } from "zod";
 
 import { Public } from "../auth/decorators/public.decorator.js";
 import { InternalWorkerGuard } from "../common/guards/internal-worker.guard.js";
+import { SourceQueryService } from "./source-query.service.js";
 import {
   type DeliverSourceCredentialsResponse,
   SourcesService,
@@ -44,6 +47,15 @@ const InternalSaveSourceMapSchema = SaveSourceMapRequestSchema.extend({
   userId: z.string().uuid(),
 });
 
+const InternalSaveAuthStateSchema = z.object({
+  userId: z.string().uuid(),
+  browserSessionId: z.string().uuid(),
+});
+
+const InternalSourceQuerySchema = SourceQueryRequestSchema.extend({
+  userId: z.string().uuid(),
+});
+
 const UuidSchema = z.string().uuid();
 
 @ApiTags("Internal")
@@ -51,7 +63,10 @@ const UuidSchema = z.string().uuid();
 @UseGuards(InternalWorkerGuard)
 @Controller("internal/sources")
 export class InternalSourcesController {
-  constructor(private readonly sourcesService: SourcesService) {}
+  constructor(
+    private readonly sourcesService: SourcesService,
+    private readonly sourceQueryService: SourceQueryService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: "List registered sources for internal workers" })
@@ -122,5 +137,50 @@ export class InternalSourcesController {
     }
     const { userId, ...params } = parsed.data;
     return this.sourcesService.deliverSavedCredentials(userId, id, params);
+  }
+
+  @Post(":id/save-auth-state")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Persist encrypted browser session cookies onto a source for reuse across conversations and deterministic HTTP queries",
+  })
+  async saveAuthState(
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<{ sourceId: string; saved: true; updatedAt: string }> {
+    const parsed = InternalSaveAuthStateSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid save-auth-state payload",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.sourcesService.saveAuthStateFromBrowserSession(
+      parsed.data.userId,
+      id,
+      parsed.data.browserSessionId,
+    );
+  }
+
+  @Post(":id/query")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Execute a strictly read-only GET JSON query against a source using encrypted saved session cookies, optional pagination, and optional deterministic aggregation",
+  })
+  async querySource(
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<SourceQueryResponse> {
+    const parsed = InternalSourceQuerySchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid source query payload",
+        issues: parsed.error.issues,
+      });
+    }
+    const { userId, ...query } = parsed.data;
+    return this.sourceQueryService.querySource(userId, id, query);
   }
 }

@@ -489,6 +489,8 @@
       "cancel": "لغو اجرا",
       "cancelling": "در حال لغو...",
       "cancelledToast": "درخواست لغو اجرا ارسال شد.",
+      "cancelledDoneToast": "اجرا لغو شد.",
+      "cancelledNotice": "اجرای این درخواست لغو شد.",
       "statuses": {
         "queued": "در صف",
         "running": "در حال اجرا",
@@ -531,6 +533,7 @@
       "errorTitle": "خطا در ارسال پاسخ",
       "submitError": "ارسال پاسخ انجام نشد. دوباره تلاش کنید.",
       "secretSubmitError": "ارسال امن اطلاعات انجام نشد.",
+      "sessionUnavailableError": "نشست مرورگر دیگر فعال نیست. لطفاً درخواست را دوباره امتحان کنید تا نشست تازه‌ای باز شود.",
       "cancelError": "لغو درخواست انجام نشد.",
       "answerRequired": "لطفاً پاسخ خود را وارد کنید.",
       "choiceRequired": "لطفاً یک گزینه را انتخاب کنید.",

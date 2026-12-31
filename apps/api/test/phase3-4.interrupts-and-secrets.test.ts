@@ -405,6 +405,54 @@ describe("Phase 3 interrupts & Phase 4 zero-LLM secret/OTP flow", () => {
       },
     );
     expect(run2.data.status).toBe("cancelled");
+
+    // Cancelling a waiting_for_user run directly via POST /runs/:id/cancel
+    // must immediately cancel both the run and its pending interrupt and free the conversation.
+    const conv3 = await apiJson<{ id: string }>("/conversations", {
+      method: "POST",
+      token: userAToken,
+      body: { title: "Cancel paused run directly" },
+    });
+    const start3 = await apiJson<{ runId: string }>(
+      `/conversations/${conv3.data.id}/runs`,
+      {
+        method: "POST",
+        token: userAToken,
+        body: { message: "Ask then cancel run [ask:question]" },
+      },
+    );
+    const pending3 = await waitFor(async () => {
+      const list = await apiJson<Array<{ id: string; status: string }>>(
+        `/runs/${start3.data.runId}/interrupts`,
+        { token: userAToken },
+      );
+      return list.data.find((item) => item.status === "pending") ?? null;
+    });
+
+    const runCancel = await apiJson<{ status: string }>(
+      `/runs/${start3.data.runId}/cancel`,
+      { method: "POST", token: userAToken },
+    );
+    expect(runCancel.status).toBe(200);
+    expect(runCancel.data.status).toBe("cancelled");
+
+    const interrupts3 = await apiJson<Array<{ id: string; status: string }>>(
+      `/runs/${start3.data.runId}/interrupts`,
+      { token: userAToken },
+    );
+    expect(interrupts3.data.find((i) => i.id === pending3.id)?.status).toBe(
+      "cancelled",
+    );
+
+    const followUp = await apiJson<{ runId: string }>(
+      `/conversations/${conv3.data.id}/runs`,
+      {
+        method: "POST",
+        token: userAToken,
+        body: { message: "Follow up after cancel [delay:50]" },
+      },
+    );
+    expect(followUp.status).toBe(202);
   }, 25_000);
 
   it("delivers OTP exclusively to browser-worker, keeps session alive, resumes agent, and leaves zero secret traces in Postgres", async () => {

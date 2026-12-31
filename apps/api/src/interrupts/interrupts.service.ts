@@ -16,7 +16,9 @@ import {
   ConflictException,
   GoneException,
   Injectable,
+  Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { and, asc, eq, gt, lte } from "drizzle-orm";
 
@@ -138,8 +140,29 @@ function secretOutcomeMessage(outcome: SecretOutcome): string {
   }
 }
 
+function isBrowserSessionUnavailableError(err: unknown): boolean {
+  if (
+    err instanceof NotFoundException ||
+    err instanceof GoneException ||
+    err instanceof ConflictException ||
+    err instanceof ServiceUnavailableException
+  ) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    /session not found/i.test(msg) ||
+    /returned 404/i.test(msg) ||
+    /cannot accept secret fill/i.test(msg) ||
+    /no assigned worker/i.test(msg) ||
+    /econnrefused|fetch failed/i.test(msg)
+  );
+}
+
 @Injectable()
 export class InterruptsService {
+  private readonly logger = new Logger(InterruptsService.name);
+
   constructor(
     private readonly dbService: DbService,
     private readonly outboxService: OutboxService,
@@ -410,16 +433,95 @@ export class InterruptsService {
           submit: dto.submit ?? true,
         });
       deliveryOutcome = delivery.outcome;
-    } catch {
+    } catch (err) {
+      const safeErrorMsg = err instanceof Error ? err.message : String(err);
+      const sessionUnavailable = isBrowserSessionUnavailableError(err);
+      this.logger.warn(
+        `Secret delivery failed for interrupt=${row.id} session=${row.browserSessionId} unavailable=${sessionUnavailable}: ${safeErrorMsg}`,
+      );
+
+      const failTime = new Date();
+      if (sessionUnavailable) {
+        await this.dbService.db.transaction(async (tx) => {
+          await tx
+            .update(agentInterrupts)
+            .set({
+              status: "failed",
+              responseRef: {
+                secretConsumed: false,
+                code: "SESSION_UNAVAILABLE",
+                error: "Browser session is no longer active",
+              },
+              updatedAt: failTime,
+            })
+            .where(
+              and(
+                eq(agentInterrupts.id, row.id),
+                eq(agentInterrupts.userId, userId),
+              ),
+            );
+
+          await tx
+            .update(agentRuns)
+            .set({
+              status: "failed",
+              error: {
+                code: "SESSION_UNAVAILABLE",
+                message:
+                  "Browser session is no longer active. Please retry your request to start a fresh session.",
+              },
+              completedAt: failTime,
+              leaseOwner: null,
+              leaseExpiresAt: null,
+              updatedAt: failTime,
+            })
+            .where(
+              and(eq(agentRuns.id, row.runId), eq(agentRuns.userId, userId)),
+            );
+
+          await tx
+            .update(conversations)
+            .set({
+              activeRunId: null,
+              updatedAt: failTime,
+            })
+            .where(
+              and(
+                eq(conversations.id, row.conversationId),
+                eq(conversations.activeRunId, row.runId),
+              ),
+            );
+        });
+
+        await this.eventsService.appendEvent({
+          conversationId: row.conversationId,
+          runId: row.runId,
+          eventType: "run.failed",
+          payload: {
+            reason: "session_unavailable",
+            message:
+              "Browser session is no longer active. Please retry your request to start a fresh session.",
+          },
+        });
+
+        throw new GoneException({
+          code: "SESSION_UNAVAILABLE",
+          message:
+            "Browser session is no longer active. Please retry your request to start a fresh session.",
+        });
+      }
+
+      // Transient/retryable delivery failure while session is still alive:
+      // return interrupt to pending so the user can retry without hitting 409.
       await this.dbService.db
         .update(agentInterrupts)
         .set({
-          status: "failed",
+          status: "pending",
           responseRef: {
             secretConsumed: false,
             error: "Secret delivery failed",
           },
-          updatedAt: new Date(),
+          updatedAt: failTime,
         })
         .where(
           and(

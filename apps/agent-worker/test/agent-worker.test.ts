@@ -17,7 +17,10 @@ import { z } from "zod";
 
 import type { AgentWorkerConfig } from "../src/config/env.js";
 import { RunRepository } from "../src/db/run-repository.js";
-import { buildAgentGraph } from "../src/graph/agent-graph.js";
+import {
+  buildAgentGraph,
+  RunCancelledError,
+} from "../src/graph/agent-graph.js";
 import type { AgentChatModel } from "../src/llm/model-provider.js";
 import {
   fallbackTitleFromMessage,
@@ -463,6 +466,262 @@ describe("Phase 1 agent-worker primitives", () => {
         [fixture.runId],
       );
       expect(interrupts.rows.length).toBe(0);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("resolves sourceId by exact origin for unscoped runs and auto-logs in per new browser session", async () => {
+    const fixture = await createTestUserAndRun();
+    try {
+      const registry = new WorkerToolRegistry(repo);
+      const sourceId = randomUUID();
+      const sessionA = randomUUID();
+      const sessionB = randomUUID();
+      const deliveredSessions: string[] = [];
+      let step = 0;
+
+      const model: AgentChatModel = {
+        name: "test-auto-login",
+        async invoke() {
+          step += 1;
+          if (step === 1) {
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_cred_1",
+                  name: "user.request_credential",
+                  args: {
+                    title: "Login",
+                    browserSessionId: sessionA,
+                    usernameSelector: "#u",
+                    passwordSelector: "#p",
+                  },
+                },
+              ],
+            });
+          }
+          if (step === 2) {
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_cred_2",
+                  name: "user.request_credential",
+                  args: {
+                    title: "Login again",
+                    browserSessionId: sessionB,
+                    usernameSelector: "#u",
+                    passwordSelector: "#p",
+                  },
+                },
+              ],
+            });
+          }
+          return new AIMessage({ content: "Authenticated on both sessions." });
+        },
+      };
+
+      const graph = buildAgentGraph({
+        repository: repo,
+        toolRegistry: registry,
+        model,
+        checkpointer: new MemorySaver() as unknown as PostgresSaver,
+        maxToolIterations: 5,
+        getSignal: () => new AbortController().signal,
+        resolveSourceByUrl: async ({ browserSessionId }) =>
+          browserSessionId === sessionA || browserSessionId === sessionB
+            ? { id: sourceId }
+            : null,
+        deliverSavedSourceCredentials: async (params) => {
+          deliveredSessions.push(params.browserSessionId);
+          expect(params.sourceId).toBe(sourceId);
+          return {
+            delivered: true,
+            outcome: "authentication_success",
+            currentUrl: "https://app.example.test/dashboard",
+            pageTitle: "Dashboard",
+          };
+        },
+      });
+
+      const result = await graph.invoke(
+        {
+          conversationId: fixture.conversationId,
+          runId: fixture.runId,
+          userId: fixture.userId,
+          sourceId: null,
+          messages: [new HumanMessage("Check tips")],
+          iteration: 0,
+          status: "running",
+        },
+        { configurable: { thread_id: `test-autologin-${randomUUID()}` } },
+      );
+
+      expect(deliveredSessions).toEqual([sessionA, sessionB]);
+      expect(result.sourceId).toBe(sourceId);
+      expect(result.autoLoginAttemptedKeys).toEqual([
+        `${sessionA}:${sourceId}`,
+        `${sessionB}:${sourceId}`,
+      ]);
+      expect(result.status).toBe("completed");
+      const interrupts = await pool.query(
+        "SELECT id FROM agent_interrupts WHERE run_id = $1",
+        [fixture.runId],
+      );
+      expect(interrupts.rows.length).toBe(0);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("does not create a credential interrupt when auto-login hits a dead browser session", async () => {
+    const fixture = await createTestUserAndRun();
+    try {
+      const registry = new WorkerToolRegistry(repo);
+      const sourceId = randomUUID();
+      const deadSessionId = randomUUID();
+      let step = 0;
+
+      const model: AgentChatModel = {
+        name: "test-dead-session",
+        async invoke(messages) {
+          step += 1;
+          if (step === 1) {
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_cred_dead",
+                  name: "user.request_credential",
+                  args: {
+                    title: "Login",
+                    browserSessionId: deadSessionId,
+                  },
+                },
+              ],
+            });
+          }
+          const last = messages[messages.length - 1];
+          expect(String(last?.content)).toContain("SESSION_UNAVAILABLE");
+          return new AIMessage({ content: "Reopening browser session." });
+        },
+      };
+
+      const graph = buildAgentGraph({
+        repository: repo,
+        toolRegistry: registry,
+        model,
+        checkpointer: new MemorySaver() as unknown as PostgresSaver,
+        maxToolIterations: 5,
+        getSignal: () => new AbortController().signal,
+        deliverSavedSourceCredentials: async () => ({
+          delivered: false,
+          reason: "error",
+          statusCode: 502,
+          error: `HTTP 502: Browser worker returned 404: Session not found: ${deadSessionId}`,
+        }),
+      });
+
+      const result = await graph.invoke(
+        {
+          conversationId: fixture.conversationId,
+          runId: fixture.runId,
+          userId: fixture.userId,
+          sourceId,
+          activeBrowserSessionId: deadSessionId,
+          messages: [new HumanMessage("Check data")],
+          iteration: 0,
+          status: "running",
+        },
+        { configurable: { thread_id: `test-dead-sess-${randomUUID()}` } },
+      );
+
+      expect(result.activeBrowserSessionId).toBeNull();
+      expect(result.status).toBe("completed");
+      const interrupts = await pool.query(
+        "SELECT id FROM agent_interrupts WHERE run_id = $1",
+        [fixture.runId],
+      );
+      expect(interrupts.rows.length).toBe(0);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("propagates RunCancelledError and marks aborted tool executions cancelled", async () => {
+    const fixture = await createTestUserAndRun();
+    try {
+      const controller = new AbortController();
+      const registry = new WorkerToolRegistry(repo);
+      registry.register({
+        id: "test.abortable",
+        name: "test.abortable",
+        description: "Aborts when signal fires",
+        source: "internal",
+        tier: "read",
+        timeoutMs: 5_000,
+        inputSchema: z.object({}),
+        execute: async (_input, ctx) => {
+          controller.abort();
+          ctx.signal.throwIfAborted();
+          return { ok: true };
+        },
+      });
+
+      const model: AgentChatModel = {
+        name: "mock:abort-test",
+        invoke: async () =>
+          new AIMessage({
+            content: "",
+            tool_calls: [
+              { id: "call_abort_1", name: "test.abortable", args: {} },
+            ],
+          }),
+      };
+
+      const graph = buildAgentGraph({
+        repository: repo,
+        toolRegistry: registry,
+        model,
+        checkpointer: new MemorySaver() as unknown as PostgresSaver,
+        maxToolIterations: 5,
+        getSignal: () => controller.signal,
+      });
+
+      await expect(
+        graph.invoke(
+          {
+            conversationId: fixture.conversationId,
+            runId: fixture.runId,
+            userId: fixture.userId,
+            messages: [new HumanMessage("Run abortable tool")],
+            iteration: 0,
+            status: "running",
+          },
+          { configurable: { thread_id: `test-abort-${randomUUID()}` } },
+        ),
+      ).rejects.toBeInstanceOf(RunCancelledError);
+
+      const tools = await pool.query<{ status: string }>(
+        "SELECT status FROM tool_executions WHERE run_id = $1",
+        [fixture.runId],
+      );
+      expect(tools.rows[0]?.status).toBe("cancelled");
+
+      const firstCancel = await repo.markRunCancelled(
+        fixture.conversationId,
+        fixture.runId,
+        "test-worker",
+      );
+      expect(firstCancel.transitioned).toBe(true);
+      const secondCancel = await repo.markRunCancelled(
+        fixture.conversationId,
+        fixture.runId,
+        "test-worker",
+      );
+      expect(secondCancel.transitioned).toBe(false);
     } finally {
       await fixture.cleanup();
     }

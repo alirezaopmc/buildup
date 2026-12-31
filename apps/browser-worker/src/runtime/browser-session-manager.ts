@@ -7,7 +7,10 @@ import {
   type BrowserControlOwner,
   ClickPayloadSchema,
   ClosePagePayloadSchema,
+  ExtractTablePayloadSchema,
+  FetchJsonPayloadSchema,
   FillPayloadSchema,
+  ListNetworkEndpointsPayloadSchema,
   NavigatePayloadSchema,
   PressPayloadSchema,
   RequestUserControlPayloadSchema,
@@ -74,7 +77,108 @@ const READ_ONLY_ACTIONS = new Set<BrowserActionType>([
   "get_page_info",
   "get_accessibility_tree",
   "list_pages",
+  "list_network_endpoints",
+  "extract_table",
+  "fetch_json",
 ]);
+
+const MAX_CAPTURED_ENDPOINTS = 60;
+const MAX_FETCH_JSON_BYTES = 512 * 1024;
+const COMMON_ARRAY_KEYS = [
+  "items",
+  "data",
+  "results",
+  "rows",
+  "records",
+  "list",
+  "entries",
+  "transactions",
+];
+
+interface CapturedEndpoint {
+  key: string;
+  method: string;
+  origin: string;
+  pathname: string;
+  url: string;
+  queryKeys: string[];
+  status: number;
+  contentType: string;
+  topLevelKeys: string[];
+  detectedItemsPath: string | null;
+  itemCount: number | null;
+  sampleKeys: string[];
+  lastSeenAt: string;
+}
+
+function inspectJsonShape(payload: unknown): {
+  topLevelKeys: string[];
+  detectedItemsPath: string | null;
+  itemCount: number | null;
+  sampleKeys: string[];
+} {
+  if (Array.isArray(payload)) {
+    const first = payload[0];
+    return {
+      topLevelKeys: [],
+      detectedItemsPath: "$",
+      itemCount: payload.length,
+      sampleKeys:
+        first && typeof first === "object" && !Array.isArray(first)
+          ? Object.keys(first as Record<string, unknown>).slice(0, 20)
+          : [],
+    };
+  }
+  if (!payload || typeof payload !== "object") {
+    return {
+      topLevelKeys: [],
+      detectedItemsPath: null,
+      itemCount: null,
+      sampleKeys: [],
+    };
+  }
+  const obj = payload as Record<string, unknown>;
+  const topLevelKeys = Object.keys(obj).slice(0, 20);
+  for (const candidateKey of COMMON_ARRAY_KEYS) {
+    const val = obj[candidateKey];
+    if (Array.isArray(val)) {
+      const first = val[0];
+      return {
+        topLevelKeys,
+        detectedItemsPath: candidateKey,
+        itemCount: val.length,
+        sampleKeys:
+          first && typeof first === "object" && !Array.isArray(first)
+            ? Object.keys(first as Record<string, unknown>).slice(0, 20)
+            : [],
+      };
+    }
+    if (val && typeof val === "object" && !Array.isArray(val)) {
+      const nested = val as Record<string, unknown>;
+      for (const innerKey of COMMON_ARRAY_KEYS) {
+        const innerVal = nested[innerKey];
+        if (Array.isArray(innerVal)) {
+          const first = innerVal[0];
+          return {
+            topLevelKeys,
+            detectedItemsPath: `${candidateKey}.${innerKey}`,
+            itemCount: innerVal.length,
+            sampleKeys:
+              first && typeof first === "object" && !Array.isArray(first)
+                ? Object.keys(first as Record<string, unknown>).slice(0, 20)
+                : [],
+          };
+        }
+      }
+    }
+  }
+  return {
+    topLevelKeys,
+    detectedItemsPath: null,
+    itemCount: null,
+    sampleKeys: [],
+  };
+}
 
 export class BrowserWorkerError extends Error {
   constructor(
@@ -132,6 +236,7 @@ interface ManagedSession {
   controlOwner: BrowserControlOwner;
   leaseVersion: number;
   lastUserControlReason: string | null;
+  capturedEndpoints: Map<string, CapturedEndpoint>;
 }
 
 function truncateUtf8(
@@ -245,6 +350,116 @@ export class BrowserSessionManager {
     });
   }
 
+  private installNetworkCapture(
+    context: BrowserContext,
+    capturedEndpoints: Map<string, CapturedEndpoint>,
+  ): void {
+    context.on("response", (response) => {
+      try {
+        const req = response.request();
+        if (req.method().toUpperCase() !== "GET") {
+          return;
+        }
+        const status = response.status();
+        if (status < 200 || status >= 300) {
+          return;
+        }
+        const headers = response.headers();
+        const contentType = headers["content-type"] ?? "";
+        if (!contentType.toLowerCase().includes("application/json")) {
+          return;
+        }
+        const rawUrl = response.url();
+        let parsedUrl: URL;
+        try {
+          parsedUrl = new URL(rawUrl);
+        } catch {
+          return;
+        }
+        if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+          return;
+        }
+        if (
+          parsedUrl.pathname.endsWith(".json") &&
+          parsedUrl.pathname.includes("/_next/")
+        ) {
+          return;
+        }
+        const queryKeys = Array.from(
+          new Set(Array.from(parsedUrl.searchParams.keys())),
+        ).sort();
+        const key = `${parsedUrl.origin}${parsedUrl.pathname}?${queryKeys.join(",")}`;
+        // Strip potentially sensitive query parameter values; keep origin + path + sample URL.
+        const sanitizedParams = new URLSearchParams();
+        for (const qk of queryKeys) {
+          const lower = qk.toLowerCase();
+          if (
+            lower.includes("token") ||
+            lower.includes("key") ||
+            lower.includes("secret") ||
+            lower.includes("password") ||
+            lower.includes("auth") ||
+            lower.includes("code")
+          ) {
+            sanitizedParams.set(qk, "[REDACTED]");
+          } else {
+            const val = parsedUrl.searchParams.get(qk);
+            if (val !== null) {
+              sanitizedParams.set(qk, val.slice(0, 64));
+            }
+          }
+        }
+        const sanitizedUrl = sanitizedParams.toString()
+          ? `${parsedUrl.origin}${parsedUrl.pathname}?${sanitizedParams.toString()}`
+          : `${parsedUrl.origin}${parsedUrl.pathname}`;
+
+        void response
+          .text()
+          .then((bodyText) => {
+            if (bodyText.length > 512 * 1024) {
+              return;
+            }
+            let shape = {
+              topLevelKeys: [] as string[],
+              detectedItemsPath: null as string | null,
+              itemCount: null as number | null,
+              sampleKeys: [] as string[],
+            };
+            try {
+              shape = inspectJsonShape(JSON.parse(bodyText));
+            } catch {
+              return;
+            }
+
+            if (
+              !capturedEndpoints.has(key) &&
+              capturedEndpoints.size >= MAX_CAPTURED_ENDPOINTS
+            ) {
+              const oldestKey = capturedEndpoints.keys().next().value;
+              if (oldestKey) {
+                capturedEndpoints.delete(oldestKey);
+              }
+            }
+            capturedEndpoints.set(key, {
+              key,
+              method: "GET",
+              origin: parsedUrl.origin,
+              pathname: parsedUrl.pathname,
+              url: sanitizedUrl,
+              queryKeys,
+              status,
+              contentType: contentType.split(";")[0]?.trim() || contentType,
+              ...shape,
+              lastSeenAt: new Date().toISOString(),
+            });
+          })
+          .catch(() => undefined);
+      } catch {
+        // Passive capture must never disrupt browsing.
+      }
+    });
+  }
+
   private async installRouteGuard(context: BrowserContext): Promise<void> {
     if (this.allowPrivateBrowserUrls) {
       return;
@@ -326,7 +541,9 @@ export class BrowserSessionManager {
     let context: BrowserContext | null = null;
     try {
       context = await browser.newContext(contextOptions);
+      const capturedEndpoints = new Map<string, CapturedEndpoint>();
       await this.installRouteGuard(context);
+      this.installNetworkCapture(context, capturedEndpoints);
 
       const page = await context.newPage();
       const pageId = `page-${randomUUID().slice(0, 8)}`;
@@ -371,6 +588,7 @@ export class BrowserSessionManager {
         controlOwner: input.controlOwner,
         leaseVersion: input.leaseVersion,
         lastUserControlReason: null,
+        capturedEndpoints,
       };
       this.sessions.set(input.sessionId, session);
 
@@ -982,6 +1200,279 @@ export class BrowserSessionManager {
           result: {
             requested: true,
             reason: session.lastUserControlReason,
+          },
+          currentUrl: safePageUrl(page),
+          pageTitle: await safePageTitle(page),
+        };
+      }
+
+      case "list_network_endpoints": {
+        const p = ListNetworkEndpointsPayloadSchema.parse(cmd.payload);
+        const currentUrl = safePageUrl(page);
+        let currentOrigin: string | null = null;
+        try {
+          currentOrigin = currentUrl ? new URL(currentUrl).origin : null;
+        } catch {
+          currentOrigin = null;
+        }
+
+        const endpoints = Array.from(session.capturedEndpoints.values())
+          .filter((ep) => {
+            if (
+              p.sameOriginOnly &&
+              currentOrigin &&
+              ep.origin !== currentOrigin
+            ) {
+              return false;
+            }
+            if (p.pathPrefix && !ep.pathname.startsWith(p.pathPrefix)) {
+              return false;
+            }
+            return true;
+          })
+          .reverse();
+
+        return {
+          ...base,
+          status: "completed",
+          result: {
+            count: endpoints.length,
+            currentOrigin,
+            endpoints,
+          },
+          currentUrl,
+          pageTitle: await safePageTitle(page),
+        };
+      }
+
+      case "extract_table": {
+        const p = ExtractTablePayloadSchema.parse(cmd.payload);
+        const currentUrl = safePageUrl(page);
+        const title = await safePageTitle(page);
+        const extracted = await page.evaluate<{
+          tableCount: number;
+          tables: Array<{
+            index: number;
+            headers: string[];
+            rowCount: number;
+            truncated: boolean;
+            rows: Array<Record<string, unknown>>;
+          }>;
+          pagination: {
+            summaryText: string | null;
+            nextHref: string | null;
+            prevHref: string | null;
+            hasNextButton: boolean;
+          };
+        }>(
+          `(({ selector, maxRows, includeLinks }) => {
+            const norm = (s) => (s ?? "").replace(/\\s+/g, " ").trim().slice(0, 300);
+            const tableEls = selector
+              ? Array.from(document.querySelectorAll(selector))
+              : Array.from(document.querySelectorAll("table"));
+            const tables = tableEls
+              .filter((el) => {
+                const style = window.getComputedStyle(el);
+                return style.display !== "none" && style.visibility !== "hidden";
+              })
+              .slice(0, 10)
+              .map((tableEl, tableIdx) => {
+                const headerCells = Array.from(tableEl.querySelectorAll("thead th, thead td"));
+                let headers = headerCells.map((cell, i) => norm(cell.textContent) || ("col_" + (i + 1)));
+                const bodyRows = Array.from(tableEl.querySelectorAll("tbody tr"));
+                const candidateRows = bodyRows.length > 0 ? bodyRows : Array.from(tableEl.querySelectorAll("tr"));
+                if (headers.length === 0 && candidateRows.length > 0) {
+                  const firstCells = Array.from((candidateRows[0] && candidateRows[0].querySelectorAll("th, td")) || []);
+                  headers = firstCells.map((cell, i) => norm(cell.textContent) || ("col_" + (i + 1)));
+                }
+                const dataRows = bodyRows.length > 0 ? bodyRows : candidateRows.slice(headers.length > 0 ? 1 : 0);
+                const rows = [];
+                const truncated = dataRows.length > maxRows;
+                const slice = dataRows.slice(0, maxRows);
+                for (const tr of slice) {
+                  const cells = Array.from(tr.querySelectorAll("td, th"));
+                  if (cells.length === 0) continue;
+                  const rowObj = {};
+                  cells.forEach((cell, i) => {
+                    const key = headers[i] || ("col_" + (i + 1));
+                    rowObj[key] = norm(cell.textContent);
+                  });
+                  if (includeLinks) {
+                    const link = tr.querySelector("a[href]");
+                    const href = link && link.getAttribute("href");
+                    if (href) rowObj._href = href;
+                  }
+                  rows.push(rowObj);
+                }
+                return { index: tableIdx, headers, rowCount: dataRows.length, truncated, rows };
+              });
+            const bodyText = (document.body && document.body.innerText) || "";
+            const pageMatch = bodyText.match(/([0-9۰-۹,]+\\s*[–\\-تاto]+\\s*[0-9۰-۹,]+\\s*(?:از|of)\\s*[0-9۰-۹,]+)/i);
+            const nextLink = document.querySelector('a[rel="next"], a[aria-label*="next" i], a[aria-label*="بعدی"]');
+            const prevLink = document.querySelector('a[rel="prev"], a[aria-label*="prev" i], a[aria-label*="قبلی"]');
+            const nextBtn = Array.from(document.querySelectorAll("button")).find((btn) => {
+              if (btn.disabled) return false;
+              const label = (btn.getAttribute("aria-label") || btn.textContent || "").trim();
+              return /^next$/i.test(label) || label === "بعدی" || label.includes("صفحه بعد");
+            });
+            return {
+              tableCount: tables.length,
+              tables,
+              pagination: {
+                summaryText: pageMatch && pageMatch[1] ? norm(pageMatch[1]) : null,
+                nextHref: nextLink ? nextLink.getAttribute("href") : null,
+                prevHref: prevLink ? prevLink.getAttribute("href") : null,
+                hasNextButton: Boolean(nextBtn || nextLink),
+              },
+            };
+          })(${JSON.stringify({
+            selector: p.selector,
+            maxRows: p.maxRows,
+            includeLinks: p.includeLinks,
+          })})`,
+        );
+
+        return {
+          ...base,
+          status: "completed",
+          result: extracted,
+          currentUrl,
+          pageTitle: title,
+        };
+      }
+
+      case "fetch_json": {
+        const p = FetchJsonPayloadSchema.parse(cmd.payload);
+        let targetUrlStr: string;
+        try {
+          const basePageUrl = safePageUrl(page);
+          const resolved = basePageUrl
+            ? new URL(p.url, basePageUrl).toString()
+            : p.url;
+          const urlObj = new URL(resolved);
+          if (p.query) {
+            for (const [k, v] of Object.entries(p.query)) {
+              urlObj.searchParams.set(k, String(v));
+            }
+          }
+          targetUrlStr = await this.validateUrl(urlObj.toString());
+          const targetOrigin = new URL(targetUrlStr).origin;
+          const allowedOrigins = new Set<string>();
+          if (basePageUrl) {
+            try {
+              allowedOrigins.add(new URL(basePageUrl).origin);
+            } catch {
+              // ignore invalid base url
+            }
+          }
+          for (const ep of session.capturedEndpoints.values()) {
+            allowedOrigins.add(ep.origin);
+          }
+          if (allowedOrigins.size > 0 && !allowedOrigins.has(targetOrigin)) {
+            throw new BrowserWorkerError(
+              `fetch_json origin "${targetOrigin}" is not allowed (must match current page origin or a captured API origin)`,
+              403,
+            );
+          }
+        } catch (error) {
+          if (error instanceof BrowserWorkerError) {
+            throw error;
+          }
+          throw new BrowserWorkerError(
+            error instanceof Error ? error.message : "Invalid fetch_json URL",
+            400,
+          );
+        }
+
+        const response = await session.context.request.get(targetUrlStr, {
+          timeout: p.timeoutMs,
+          maxRedirects: 0,
+          headers: {
+            accept: "application/json",
+          },
+        });
+        const httpStatus = response.status();
+        const contentType = response.headers()["content-type"] ?? null;
+        const bodyText = await response.text();
+        const truncated = bodyText.length > MAX_FETCH_JSON_BYTES;
+        if (httpStatus === 401 || httpStatus === 403) {
+          return {
+            ...base,
+            status: "completed",
+            result: {
+              ok: false,
+              status: "needs_reauth",
+              httpStatus,
+              url: targetUrlStr,
+              contentType,
+            },
+            currentUrl: safePageUrl(page),
+            pageTitle: await safePageTitle(page),
+          };
+        }
+        if (httpStatus >= 300 && httpStatus < 400) {
+          return {
+            ...base,
+            status: "completed",
+            result: {
+              ok: false,
+              status: "needs_reauth",
+              httpStatus,
+              url: targetUrlStr,
+              location: response.headers().location ?? null,
+              contentType,
+            },
+            currentUrl: safePageUrl(page),
+            pageTitle: await safePageTitle(page),
+          };
+        }
+        if (!contentType?.toLowerCase().includes("application/json")) {
+          return {
+            ...base,
+            status: "completed",
+            result: {
+              ok: false,
+              status: "not_json",
+              httpStatus,
+              url: targetUrlStr,
+              contentType,
+            },
+            currentUrl: safePageUrl(page),
+            pageTitle: await safePageTitle(page),
+          };
+        }
+        let parsedJson: unknown = null;
+        if (!truncated) {
+          try {
+            parsedJson = JSON.parse(bodyText);
+          } catch {
+            return {
+              ...base,
+              status: "completed",
+              result: {
+                ok: false,
+                status: "not_json",
+                httpStatus,
+                url: targetUrlStr,
+                contentType,
+                error: "Invalid JSON body",
+              },
+              currentUrl: safePageUrl(page),
+              pageTitle: await safePageTitle(page),
+            };
+          }
+        }
+        return {
+          ...base,
+          status: "completed",
+          result: {
+            ok: httpStatus >= 200 && httpStatus < 300 && !truncated,
+            status: httpStatus >= 200 && httpStatus < 300 ? "ok" : "http_error",
+            httpStatus,
+            url: targetUrlStr,
+            contentType,
+            truncated,
+            ...(truncated ? {} : { data: parsedJson }),
           },
           currentUrl: safePageUrl(page),
           pageTitle: await safePageTitle(page),
